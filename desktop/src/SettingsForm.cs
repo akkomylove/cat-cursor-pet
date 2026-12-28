@@ -567,7 +567,11 @@ internal class SettingsForm : Form
     private readonly Random yRng = new Random(42);
 
     private StageBox stage;
-    private Label lblFrameInfo, lblModeHint;
+    private Label lblFrameInfo, lblModeHint, lblActTry, lblDirMid, lblPetHead, lblPetNext;
+    private RoundButton bPrevF, bNextF, bDesktopActBtn;
+    private FlowLayoutPanel actFlow;
+    private Panel petStageCard;
+    private PetStatBar psHunger, psEnergy, psMood, psXp;
     private NiceSlider frameSlider;
     private RoundButton btnPlayPause;
     private readonly List<RoundButton> actButtons = new List<RoundButton>();
@@ -579,6 +583,10 @@ internal class SettingsForm : Form
     private ModernDropdown cbLeftMode;
     private ModernDropdown cbDragRelease;
     private string[] actKeyOrder = new string[0];
+    private ModernDropdown cbBioPreset;
+    private PetStatBar barHunger, barEnergy, barMood, barXp;
+    private Label lblBioStatus;
+    private double petUiTickClock = 0;
     private SkinCard[] skinCards;
     private Button[] colorSwatches;
     private readonly Color[] swatchColors = {
@@ -646,16 +654,16 @@ internal class SettingsForm : Form
         return p;
     }
 
-    private ToggleSwitch AddToggleRow(Control parent, string key, string text, string hint, int y, bool applyOn)
+    private ToggleSwitch AddToggleRow(Control parent, string key, string text, string hint, int y, bool applyOn, int rowW = 648)
     {
-        MakeLabel(parent, text, UiStyle.FH, UiStyle.Ink, 22, y, 490, 28, ContentAlignment.MiddleLeft);
+        MakeLabel(parent, text, UiStyle.FH, UiStyle.Ink, 22, y, rowW - 158, 28, ContentAlignment.MiddleLeft);
         ToggleSwitch t = new ToggleSwitch();
-        t.SetBounds(586, y + 3, 40, 22);
+        t.SetBounds(rowW - 62, y + 3, 40, 22);
         t.CheckedChanged += delegate { if (!syncing) { applyToggle(key, t.Checked, applyOn); } };
         parent.Controls.Add(t);
         checks[key] = t;
         if (!string.IsNullOrEmpty(hint))
-            MakeLabel(parent, hint, UiStyle.FSmall, UiStyle.Muted, 22, y + 29, 550, 20, ContentAlignment.MiddleLeft);
+            MakeLabel(parent, hint, UiStyle.FSmall, UiStyle.Muted, 22, y + 29, rowW - 78, 20, ContentAlignment.MiddleLeft);
         return t;
     }
 
@@ -679,6 +687,9 @@ internal class SettingsForm : Form
         else if (key == "circleEnabled") app.circleEnabled = val;
         else if (key == "dragEnabled") app.dragEnabled = val;
         else if (key == "dragHintCursor") app.dragHintCursor = val;
+        else if (key == "bioEnabled") app.bioEnabled = val;
+        else if (key == "bioSimTime") app.bioSimTime = val;
+        else if (key == "petHudEnabled") app.petHudEnabled = val;
         AfterAnyChange();
         if (key == "dotEnabled" || key == "catVisible") RefreshControlsLight();
     }
@@ -699,7 +710,7 @@ internal class SettingsForm : Form
         badge.SetBounds(844, 26, 172, 32);
         Controls.Add(badge);
 
-        navSeg = new SegmentedControl(new string[] { "速度手感", "外观与光标", "动作自定义", "趣味动作", "毛线球玩法", "拖拽抓起" });
+        navSeg = new SegmentedControl(new string[] { "速度手感", "外观", "动作习惯", "趣味动作", "毛线球", "拖拽抓起", "电子宠物" });
         navSeg.Font = UiStyle.FH;
         navSeg.SetBounds(24, 88, 992, 42);
         navSeg.SelectedIndexChanged += delegate { SetPageIndex(navSeg.SelectedIndex); };
@@ -740,8 +751,8 @@ internal class SettingsForm : Form
         host.SetBounds(24, 140, 648, 608);
         Controls.Add(host);
 
-        pages = new Panel[6];
-        for (int i = 0; i < 6; i++)
+        pages = new Panel[7];
+        for (int i = 0; i < 7; i++)
         {
             pages[i] = new Panel();
             pages[i].BackColor = UiStyle.WindowBg;
@@ -758,6 +769,7 @@ internal class SettingsForm : Form
         BuildFunActionPage(pages[3]);
         BuildYarnPage(pages[4]);
         BuildDragPage(pages[5]);
+        BuildBioPetPage(pages[6]);
     }
 
     private void SetPageIndex(int idx)
@@ -784,7 +796,7 @@ internal class SettingsForm : Form
         s.ValueChanged += delegate
         {
             double dv = s.Value / scaleDiv;
-            v.Text = FormatVal(dv, unitText);
+            v.Text = (key == "bioSimHour" || key == "bioWakeHour" || key == "bioSleepHour") ? BioPet.FormatHour(dv) : FormatVal(dv, unitText);
             if (!syncing) { apply(dv); AfterAnyChange(); }
         };
         return s;
@@ -1012,6 +1024,132 @@ internal class SettingsForm : Form
     }
 
 
+
+    private void BuildBioPetPage(Panel p)
+    {
+        p.AutoScroll = true;
+        p.AutoScrollMinSize = new Size(0, 786);
+
+        ModernCard card1 = new ModernCard();
+        card1.Title = "生物钟作息（默认读取电脑系统时间）";
+        card1.SetBounds(0, 0, 622, 226);
+        p.Controls.Add(card1);
+
+        AddToggleRow(card1, "bioEnabled", "开启生物钟作息", "按电脑时间自动吃饭、午睡、夜间睡觉；大幅移动鼠标会自然唤醒小猫", 42, true, 622);
+        MakeLabel(card1, "作息时段预设", UiStyle.FBody, UiStyle.InkSoft, 22, 98, 240, 30, ContentAlignment.MiddleLeft);
+        cbBioPreset = new ModernDropdown();
+        cbBioPreset.Items.AddRange(new string[] { "标准作息 07:00–23:00", "夜猫子 10:00–次日02:00", "自定义时间" });
+        cbBioPreset.SetBounds(342, 96, 258, 32);
+        cbBioPreset.SelectedIndexChanged += delegate
+        {
+            if (syncing || cbBioPreset.SelectedIndex < 0) return;
+            app.bioPreset = cbBioPreset.SelectedIndex;
+            if (app.bioPreset == 0 || app.bioPreset == 1)
+            {
+                int wk, sl;
+                BioPet.GetPreset(app.bioPreset, out wk, out sl);
+                app.bioWakeHour = wk; app.bioSleepHour = sl;
+            }
+            AfterAnyChange(); SyncFromApp();
+            RefreshPetStatsOnly();
+        };
+        card1.Controls.Add(cbBioPreset);
+
+        AddSliderRow(card1, "bioWakeHour", "起床时间", "到点自然醒", 0, 23, "点", 1,
+            delegate(double v) { app.bioWakeHour = (int)Math.Round(v); app.bioPreset = 2; if (!syncing) cbBioPreset.SelectedIndex = 2; RefreshPetStatsOnly(); }, 134, 22, 266);
+        AddSliderRow(card1, "bioSleepHour", "睡觉时间", "熬夜档可选到 02:00", 20, 26, "点", 1,
+            delegate(double v) { app.bioSleepHour = (int)Math.Round(v); app.bioPreset = 2; if (!syncing) cbBioPreset.SelectedIndex = 2; RefreshPetStatsOnly(); }, 134, 334, 266);
+
+        ModernCard card2 = new ModernCard();
+        card2.Title = "模拟时钟与一键演示";
+        card2.SetBounds(0, 236, 622, 212);
+        p.Controls.Add(card2);
+
+        string[] quickNames = { "早餐 08:00", "午餐 12:30", "午睡 13:45", "夜间 23:30" };
+        double[] quickH = { 8.0, 12.5, 13.75, 23.5 };
+        for (int i = 0; i < 4; i++)
+        {
+            RoundButton qb = new RoundButton();
+            qb.Text = quickNames[i]; qb.Font = UiStyle.FSmall;
+            qb.SetBounds(22 + i * 148, 44, 134, 29);
+            double hh = quickH[i];
+            qb.Click += delegate
+            {
+                app.bioSimTime = true; app.bioSimHour = hh;
+                AfterAnyChange(); SyncFromApp();
+                SetPreviewMode(4);
+                RefreshPetStatsOnly();
+            };
+            card2.Controls.Add(qb);
+        }
+        AddToggleRow(card2, "bioSimTime", "使用模拟时钟（关闭则严格用系统时间）", "", 80, false, 622);
+        AddSliderRow(card2, "bioSimHour", "模拟几点几分", "拖动微调时间，右侧预览舞台同步换作息场景",
+            0, 96, "时", 4, delegate(double v) { app.bioSimHour = v; RefreshPetStatsOnly(); }, 126, 22, 392);
+        RoundButton bDemoNow = new RoundButton();
+        bDemoNow.Text = "桌面演示当前时段"; bDemoNow.Font = UiStyle.FSmall; bDemoNow.CustomBack = UiStyle.AccentSoft;
+        bDemoNow.SetBounds(424, 152, 176, 34);
+        bDemoNow.Click += delegate { app.TriggerBioNowPublic(); };
+        card2.Controls.Add(bDemoNow);
+
+        ModernCard card3 = new ModernCard();
+        card3.Title = "电子宠物养成与互动";
+        card3.SetBounds(0, 458, 622, 314);
+        p.Controls.Add(card3);
+
+        barHunger = new PetStatBar(); barHunger.Caption = "饱腹度"; barHunger.BarColor = Color.FromArgb(236, 166, 44);
+        barHunger.SetBounds(22, 42, 576, 28); card3.Controls.Add(barHunger);
+        barEnergy = new PetStatBar(); barEnergy.Caption = "精力值"; barEnergy.BarColor = Color.FromArgb(92, 158, 236);
+        barEnergy.SetBounds(22, 74, 576, 28); card3.Controls.Add(barEnergy);
+        barMood = new PetStatBar(); barMood.Caption = "心情值"; barMood.BarColor = Color.FromArgb(244, 128, 154);
+        barMood.SetBounds(22, 106, 576, 28); card3.Controls.Add(barMood);
+        barXp = new PetStatBar(); barXp.Caption = "成长经验"; barXp.BarColor = Color.FromArgb(88, 190, 138);
+        barXp.SetBounds(22, 138, 576, 28); card3.Controls.Add(barXp);
+
+        AddToggleRow(card3, "petHudEnabled", "在小猫脚下显示状态小牌", "显示等级 Lv、当前状态，以及橙色饱腹条与蓝色精力条", 172, true, 622);
+
+        RoundButton bFeed = new RoundButton();
+        bFeed.Text = "喂一顿 (+饱腹)"; bFeed.Font = UiStyle.FSmall; bFeed.CustomBack = UiStyle.AccentSoft;
+        bFeed.SetBounds(22, 228, 180, 34);
+        bFeed.Click += delegate { app.FeedPetPublic(); };
+        card3.Controls.Add(bFeed);
+
+        RoundButton bPat = new RoundButton();
+        bPat.Text = "摸摸头 (+心情)"; bPat.Font = UiStyle.FSmall;
+        bPat.SetBounds(222, 228, 172, 34);
+        bPat.Click += delegate { app.PatPetPublic(); };
+        card3.Controls.Add(bPat);
+
+        RoundButton bPlay = new RoundButton();
+        bPlay.Text = "逗猫球 (+心情)"; bPlay.Font = UiStyle.FSmall;
+        bPlay.SetBounds(414, 228, 184, 34);
+        bPlay.Click += delegate { app.PlayPetPublic(); };
+        card3.Controls.Add(bPlay);
+
+        lblBioStatus = MakeLabel(card3, "", UiStyle.FSmall, UiStyle.Muted, 22, 270, 576, 24, ContentAlignment.MiddleLeft);
+        RefreshPetStatsOnly();
+    }
+
+    internal void RefreshPetStatsOnly()
+    {
+        if (barHunger == null || IsDisposed || barHunger.IsDisposed) return;
+        int lvl = app.GetPetLevel();
+        int xpInLv = (int)(app.petXp % 60.0);
+        barHunger.Value = (int)Math.Round(app.petHunger); barHunger.Suffix = app.petHunger.ToString("0") + "%"; barHunger.Invalidate();
+        barEnergy.Value = (int)Math.Round(app.petEnergy); barEnergy.Suffix = app.petEnergy.ToString("0") + "%"; barEnergy.Invalidate();
+        barMood.Value = (int)Math.Round(app.petMood); barMood.Suffix = app.petMood.ToString("0") + "%"; barMood.Invalidate();
+        barXp.Value = (int)Math.Round(xpInLv / 60.0 * 100.0); barXp.Suffix = "Lv." + lvl + " (" + xpInLv + "/60)"; barXp.Invalidate();
+        if (lblBioStatus != null) lblBioStatus.Text = app.GetBioStatusSummary();
+        if (psHunger != null && !psHunger.IsDisposed)
+        {
+            psHunger.Value = (int)Math.Round(app.petHunger); psHunger.Suffix = app.petHunger.ToString("0") + "%"; psHunger.Invalidate();
+            psEnergy.Value = (int)Math.Round(app.petEnergy); psEnergy.Suffix = app.petEnergy.ToString("0") + "%"; psEnergy.Invalidate();
+            psMood.Value = (int)Math.Round(app.petMood); psMood.Suffix = app.petMood.ToString("0") + "%"; psMood.Invalidate();
+            psXp.Value = (int)Math.Round(xpInLv / 60.0 * 100.0); psXp.Suffix = "Lv." + lvl + " " + xpInLv + "/60"; psXp.Invalidate();
+            lblPetHead.Text = "电子宠物 · 当前等级 Lv." + lvl;
+            lblPetNext.Text = "当前作息：" + app.GetBioPhaseLabelText() + "\n下一事件：" + app.GetBioNextEventText() + "\n关闭模拟时钟即恢复真实系统时间";
+        }
+    }
+
     private void BuildFunActionPage(Panel p)
     {
         ModernCard card1 = new ModernCard();
@@ -1199,7 +1337,7 @@ internal class SettingsForm : Form
         card.SetBounds(684, 140, 332, 608);
         Controls.Add(card);
 
-        modeSeg = new SegmentedControl(new string[] { "动作", "跟手", "玩球", "拖拽" });
+        modeSeg = new SegmentedControl(new string[] { "动作", "跟手", "玩球", "拖拽", "宠物" });
         modeSeg.Font = UiStyle.FBody;
         modeSeg.SetBounds(12, 14, 308, 34);
         modeSeg.SelectedIndexChanged += delegate { if (!syncing) ApplyModeSwitch(modeSeg.SelectedIndex); };
@@ -1226,9 +1364,10 @@ internal class SettingsForm : Form
         card.Controls.Add(stage);
 
         lblModeHint = MakeLabel(card, "", UiStyle.FSmall, UiStyle.Muted, 14, 270, 304, 22, ContentAlignment.MiddleLeft);
-        MakeLabel(card, "动作试看", UiStyle.FSmall, UiStyle.InkSoft, 14, 296, 110, 26, ContentAlignment.MiddleLeft);
+        lblActTry = MakeLabel(card, "动作试看", UiStyle.FSmall, UiStyle.InkSoft, 14, 296, 110, 26, ContentAlignment.MiddleLeft);
 
         RoundButton bDesktopAct = new RoundButton();
+        bDesktopActBtn = bDesktopAct;
         bDesktopAct.Text = "让桌面小猫也来一下";
         bDesktopAct.CustomBack = UiStyle.AccentSoft;
         bDesktopAct.SetBounds(128, 294, 192, 28);
@@ -1236,12 +1375,14 @@ internal class SettingsForm : Form
         bDesktopAct.Click += delegate
         {
             if (mode == 2) app.SummonYarnNowPublic();
+            else if (mode == 4) app.TriggerBioNowPublic();
             else if (mode == 3 || curAct == "drag") app.StartDragDemoPublic();
             else app.RequestDesktopClipPublic(curAct);
         };
         card.Controls.Add(bDesktopAct);
 
         FlowLayoutPanel flow = new FlowLayoutPanel();
+        actFlow = flow;
         flow.SetBounds(12, 328, 308, 148);
         flow.WrapContents = true;
         flow.FlowDirection = FlowDirection.LeftToRight;
@@ -1284,7 +1425,7 @@ internal class SettingsForm : Form
                 int d = dirGrid[r, c];
                 if (d < 0)
                 {
-                    MakeLabel(card, "向", UiStyle.FSmall, UiStyle.Muted, 14 + c * 26, 480 + r * 24, 25, 23, ContentAlignment.MiddleCenter);
+                    lblDirMid = MakeLabel(card, "向", UiStyle.FSmall, UiStyle.Muted, 14 + c * 26, 480 + r * 24, 25, 23, ContentAlignment.MiddleCenter);
                 }
                 else
                 {
@@ -1301,6 +1442,7 @@ internal class SettingsForm : Form
         }
 
         RoundButton bPrev = new RoundButton();
+        bPrevF = bPrev;
         bPrev.Text = "<"; bPrev.SetBounds(100, 480, 30, 25);
         bPrev.Click += delegate { playing = false; StepFrame(-1); UpdatePlayBtn(); };
         card.Controls.Add(bPrev);
@@ -1311,6 +1453,7 @@ internal class SettingsForm : Form
         card.Controls.Add(btnPlayPause);
 
         RoundButton bNext = new RoundButton();
+        bNextF = bNext;
         bNext.Text = ">"; bNext.SetBounds(194, 480, 30, 25);
         bNext.Click += delegate { playing = false; StepFrame(1); UpdatePlayBtn(); };
         card.Controls.Add(bNext);
@@ -1347,6 +1490,23 @@ internal class SettingsForm : Form
         };
         card.Controls.Add(frameSlider);
 
+        // Bio mode pet status card (visible only in mode 4)
+        petStageCard = new Panel();
+        petStageCard.SetBounds(12, 330, 308, 246);
+        petStageCard.BackColor = Color.FromArgb(250, 250, 251);
+        card.Controls.Add(petStageCard);
+        lblPetHead = MakeLabel(petStageCard, "电子宠物养成状态", UiStyle.FSmall, UiStyle.InkSoft, 12, 10, 284, 24, ContentAlignment.MiddleLeft);
+        psHunger = new PetStatBar(); psHunger.Caption = "饱腹度"; psHunger.BarColor = Color.FromArgb(236, 166, 44);
+        psHunger.SetBounds(10, 40, 286, 26); petStageCard.Controls.Add(psHunger);
+        psEnergy = new PetStatBar(); psEnergy.Caption = "精力值"; psEnergy.BarColor = Color.FromArgb(92, 158, 236);
+        psEnergy.SetBounds(10, 70, 286, 26); petStageCard.Controls.Add(psEnergy);
+        psMood = new PetStatBar(); psMood.Caption = "心情值"; psMood.BarColor = Color.FromArgb(244, 128, 154);
+        psMood.SetBounds(10, 100, 286, 26); petStageCard.Controls.Add(psMood);
+        psXp = new PetStatBar(); psXp.Caption = "经验值"; psXp.BarColor = Color.FromArgb(88, 190, 138);
+        psXp.SetBounds(10, 130, 286, 26); petStageCard.Controls.Add(psXp);
+        lblPetNext = MakeLabel(petStageCard, "", UiStyle.FSmall, UiStyle.Muted, 10, 168, 288, 64, ContentAlignment.TopLeft);
+        petStageCard.Visible = false;
+
         SetPreviewMode(0);
     }
 
@@ -1359,6 +1519,25 @@ internal class SettingsForm : Form
             sCurClip = "idle"; sClipClock = 0; sIdleClock = 0; sWalkStart = 0; sWalkOff = 0; sRunHold = 0;
         }
         if (m == 2) InitLocalYarnSim();
+        if (m == 4) { actClock = 0; playing = true; }
+        bool bioM = (m == 4);
+        if (actFlow != null) actFlow.Visible = !bioM;
+        if (lblActTry != null) lblActTry.Visible = !bioM;
+        if (lblDirMid != null) lblDirMid.Visible = !bioM;
+        foreach (KeyValuePair<string, RoundButton> kv in compassButtons) kv.Value.Visible = !bioM;
+        foreach (KeyValuePair<double, RoundButton> kv in speedPills) kv.Value.Visible = !bioM;
+        if (bPrevF != null) bPrevF.Visible = !bioM;
+        if (bNextF != null) bNextF.Visible = !bioM;
+        if (btnPlayPause != null) btnPlayPause.Visible = !bioM;
+        if (lblFrameInfo != null) lblFrameInfo.Visible = !bioM;
+        if (frameSlider != null) frameSlider.Visible = !bioM;
+        if (petStageCard != null) petStageCard.Visible = bioM;
+        if (bDesktopActBtn != null)
+        {
+            bDesktopActBtn.SetBounds(bioM ? 14 : 128, 294, bioM ? 306 : 192, 28);
+            bDesktopActBtn.Text = bioM ? "让桌面小猫演示当前作息时段" : "让桌面小猫也来一下";
+        }
+        if (bioM) RefreshPetStatsOnly();
         if (m == 3)
         {
             sDragging = false; sAutoDrag = false; sLift300 = 0; sSwing = 0; sSwingVel = 0; sSquash = 1f;
@@ -1433,7 +1612,7 @@ internal class SettingsForm : Form
 
         lblModeHint.Text = mode == 0 ? "左下圆盘调朝向 · 下方滑块逐帧查看"
             : (mode == 1 ? "鼠标移入舞台试试 · 移出自动演示"
-            : (mode == 3 ? "按住舞台里小猫的头拖一拖试试" : "拍球间隔一调就变 · 实时演示"));
+            : (mode == 3 ? "按住舞台里小猫的头拖一拖试试" : (mode == 4 ? "按时间切换：陪玩 / 干饭 / 午睡 / 睡觉" : "拍球间隔一调就变 · 实时演示")));
     }
 
     private Bitmap[] LoadPreviewFrames(string clip, int dir8)
@@ -1544,6 +1723,12 @@ internal class SettingsForm : Form
         {
             StepStageDragSim(dt, zoom);
         }
+        else if (mode == 4)
+        {
+            actClock += dt * rateMul;
+        }
+        petUiTickClock += dt;
+        if (petUiTickClock >= 0.5) { petUiTickClock = 0; RefreshPetStatsOnly(); }
 
         stage.Invalidate();
     }
@@ -1827,6 +2012,7 @@ internal class SettingsForm : Form
 
     private void RenderStage(Graphics g, Rectangle r)
     {
+        if (mode == 4) { RenderStageBio(g, r); return; }
         double zoom = GetStageZoom();
         string clipDraw = curAct;
         int dirDraw = curDir8;
@@ -1900,6 +2086,83 @@ internal class SettingsForm : Form
         if (mode == 2) DrawStageYarnBall(g, zoom);
     }
 
+
+    private string GetStageBioClipForPhase(string ph)
+    {
+        if (ph == "sleep") return "sleep";
+        if (ph == "nap") return "bellyRub";
+        if (ph == "meal") return "eat";
+        return "tailWag";
+    }
+
+    private void RenderStageBio(Graphics g, Rectangle r)
+    {
+        double effMin = app.GetEffectiveMinutesOfDay();
+        string lbl, mk, mn, nx;
+        string ph = BioPet.EvaluatePhase(effMin, app.bioWakeHour, app.bioSleepHour, out lbl, out mk, out mn, out nx);
+        string clockText = (app.IsUsingSimClock() ? "模拟 " : "系统 ") + BioPet.FormatHour(effMin / 60.0);
+        BioPet.DrawStageBackdrop(g, r, ph, clockText, lbl);
+
+        string clipDraw = GetStageBioClipForPhase(ph);
+        ClipDef def = Clips.All[clipDraw];
+        Bitmap[] arr = LoadPreviewFrames(clipDraw, 2);
+        double localT = actClock * def.Speed;
+        double normPhase = (localT % def.Duration) / Math.Max(0.01, def.Duration);
+        int idx = (int)(normPhase * def.Count);
+        if (idx < 0) idx = 0; if (idx >= def.Count) idx = def.Count - 1;
+        Bitmap bmp = (arr != null && idx >= 0 && idx < arr.Length) ? arr[idx] : null;
+        if (bmp == null) return;
+
+        float zoomB = 0.73f;
+        float groundX = r.Width * 0.5f, groundY = r.Height - 42f;
+        float fx = groundX - 150f * zoomB, fy = groundY - 240f * zoomB;
+        using (SolidBrush shB = new SolidBrush(Color.FromArgb(22, 0, 0, 0)))
+            g.FillEllipse(shB, groundX - 30f * zoomB, groundY - 3f, 60f * zoomB, 10f);
+
+        if (ActionFx.IsProcedural(clipDraw))
+        {
+            GraphicsState pgs = g.Save();
+            g.TranslateTransform(fx, fy);
+            ActionFx.DrawProcedural(g, clipDraw, bmp, (int)Math.Round(300 * zoomB), localT / def.Duration, previewClock,
+                0f, 0f, 1f, false, app.coat, app.trickAmpScale, 2);
+            g.Restore(pgs);
+        }
+        else g.DrawImage(bmp, new RectangleF(fx, fy, 300f * zoomB, 300f * zoomB));
+
+        // Bubble in identity coordinates so GDI+ box and GDI text align pixel-perfectly
+        string bub = "";
+        if (ph == "meal") bub = "到饭点啦，开饭开饭";
+        else if (ph == "sleep") bub = "晚安喵，做个好梦~";
+        else if (ph == "nap") bub = "午后小憩，晒晒肚皮";
+        else if (ph == "windDown") bub = "伸个懒腰，准备睡觉";
+        if (bub != "") ActionFx.DrawBubble(g, bub, groundX, 34f, ph == "sleep" ? Color.FromArgb(130, 128, 210) : Color.FromArgb(235, 175, 44));
+
+        // Bottom HUD badge in screen coordinates
+        Rectangle hr = new Rectangle(10, r.Height - 28, r.Width - 20, 22);
+        using (GraphicsPath hp = UiStyle.RoundPath(hr, 10))
+        using (SolidBrush hb = new SolidBrush(Color.FromArgb(248, 255, 255, 255)))
+            g.FillPath(hb, hp);
+        using (Pen hpen = new Pen(Color.FromArgb(235, 175, 44), 1f))
+        using (GraphicsPath hp2 = UiStyle.RoundPath(hr, 10))
+            g.DrawPath(hpen, hp2);
+        string stTxt = BioPet.ShortStatus(ph, clipDraw, app.petHunger, app.petEnergy, app.petMood);
+        using (Font hf = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold))
+            TextRenderer.DrawText(g, "Lv." + app.GetPetLevel() + " " + stTxt, hf, new Rectangle(20, hr.Y, 140, hr.Height),
+                Color.FromArgb(75, 68, 60), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+        int bx = hr.Right - 72, bw = 62;
+        using (SolidBrush tb = new SolidBrush(Color.FromArgb(232, 232, 236)))
+        {
+            g.FillRectangle(tb, bx, hr.Y + 5, bw, 4);
+            g.FillRectangle(tb, bx, hr.Y + 13, bw, 4);
+        }
+        int hw = (int)Math.Round(bw * Math.Max(0, Math.Min(100, app.petHunger)) / 100.0);
+        int ew = (int)Math.Round(bw * Math.Max(0, Math.Min(100, app.petEnergy)) / 100.0);
+        using (SolidBrush ob = new SolidBrush(Color.FromArgb(236, 166, 44)))
+            g.FillRectangle(ob, bx, hr.Y + 5, Math.Max(3, hw), 4);
+        using (SolidBrush bb = new SolidBrush(Color.FromArgb(92, 158, 236)))
+            g.FillRectangle(bb, bx, hr.Y + 13, Math.Max(3, ew), 4);
+    }
+
     private void DrawStageYarnShadowAndString(Graphics g, double zoom)
     {
         double fx = ybHomeX + ybOffX, fy = ybHomeY + ybOffY;
@@ -1955,6 +2218,10 @@ internal class SettingsForm : Form
             SetSliderAndLabel("dragSwingScale", (int)Math.Round(app.dragSwingScale * 100), "×", 100);
             SetSliderAndLabel("dragHoldSec", (int)Math.Round(app.dragHoldSec * 10), "s", 10);
             SetSliderAndLabel("trickAmp", (int)Math.Round(app.trickAmpScale * 100), "×", 100);
+            SetSliderAndLabel("bioWakeHour", app.bioWakeHour, "点", 1);
+            SetSliderAndLabel("bioSleepHour", app.bioSleepHour, "点", 1);
+            SetSliderAndLabel("bioSimHour", (int)Math.Round(app.bioSimHour * 4), "时", 4);
+            if (cbBioPreset != null) cbBioPreset.SelectedIndex = Math.Max(0, Math.Min(2, app.bioPreset));
 
             sliders["dotSize"].SetValueSilent((int)Math.Round(app.dotSizeRatio * 100));
             valLabels["dotSize"].Text = "基准比例 " + app.dotSizeRatio.ToString("0.00");
@@ -1975,10 +2242,14 @@ internal class SettingsForm : Form
             checks["circleEnabled"].Checked = app.circleEnabled;
             checks["dragEnabled"].Checked = app.dragEnabled;
             checks["dragHintCursor"].Checked = app.dragHintCursor;
+            checks["bioEnabled"].Checked = app.bioEnabled;
+            checks["bioSimTime"].Checked = app.bioSimTime;
+            checks["petHudEnabled"].Checked = app.petHudEnabled;
             cbDragRelease.SelectedIndex = Math.Max(0, Math.Min(2, app.dragReleaseMode));
             cbLeftMode.SelectedIndex = Math.Max(0, Math.Min(3, app.leftClickMode));
 
             RefreshControlsLight();
+            RefreshPetStatsOnly();
         }
         finally { syncing = false; }
     }
@@ -1987,7 +2258,7 @@ internal class SettingsForm : Form
     {
         NiceSlider s = sliders[key];
         s.SetValueSilent(intVal);
-        valLabels[key].Text = FormatVal(intVal / div, unit);
+        valLabels[key].Text = (key == "bioSimHour" || key == "bioWakeHour" || key == "bioSleepHour") ? BioPet.FormatHour(intVal / div) : FormatVal(intVal / div, unit);
     }
 
     private void RefreshControlsLight()
@@ -2014,6 +2285,7 @@ internal class SettingsForm : Form
         SetPageIndex(tabIdx);
         if (navSeg != null) navSeg.SelectedIndex = tabIdx;
         if (mMode >= 0) SetPreviewMode(mMode);
+        SyncFromApp();
         if (mMode == 0 && !string.IsNullOrEmpty(clip) && Clips.All.ContainsKey(clip))
         {
             curAct = clip; actClock = 0; playing = true;
@@ -2029,5 +2301,45 @@ internal class SettingsForm : Form
         pCache.Clear();
         if (yarnImgs != null) foreach (Bitmap b in yarnImgs) if (b != null) b.Dispose();
         base.OnFormClosed(e);
+    }
+}
+
+
+internal class PetStatBar : Control
+{
+    public string Caption = "";
+    public string Suffix = "";
+    public int Value = 50;
+    public Color BarColor = Color.FromArgb(236, 166, 44);
+
+    public PetStatBar()
+    {
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        BackColor = Color.Transparent;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (Font cf = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular))
+        using (SolidBrush tb = new SolidBrush(Color.FromArgb(92, 88, 84)))
+            g.DrawString(Caption, cf, tb, new PointF(0, 3));
+        bool compact = Width < 360;
+        int trackX = compact ? 54 : 84;
+        int suffixW = compact ? 96 : 106;
+        int trackW = Math.Max(40, Width - trackX - suffixW);
+        using (SolidBrush track = new SolidBrush(Color.FromArgb(236, 237, 241)))
+            g.FillRectangle(track, trackX, 9, trackW, 10);
+        float ratio = Math.Max(0, Math.Min(100, Value)) / 100f;
+        if (ratio > 0)
+        {
+            using (SolidBrush fill = new SolidBrush(BarColor))
+                g.FillRectangle(fill, trackX, 9, Math.Max(6f, trackW * ratio), 10);
+        }
+        using (Font vf = new Font("Microsoft YaHei UI", compact ? 8f : 8.5f, FontStyle.Bold))
+            TextRenderer.DrawText(g, Suffix, vf, new Rectangle(trackX + trackW + 8, 0, Width - trackX - trackW - 8, Height),
+                Color.FromArgb(90, 84, 78), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
     }
 }
