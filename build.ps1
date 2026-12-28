@@ -26,7 +26,8 @@ Write-Host "2/4 编译 CatCursorPet.exe ..."
     "/win32icon:$instSrcDir\cat.ico" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     "/out:$desktop\CatCursorPet.exe" `
     (Join-Path $srcDir "Native.cs") (Join-Path $srcDir "PetModels.cs") `
-    (Join-Path $srcDir "PetMain.cs") (Join-Path $srcDir "SettingsForm.cs")
+    (Join-Path $srcDir "PetMain.cs") (Join-Path $srcDir "SettingsForm.cs") `
+    (Join-Path $srcDir "ActionFx.cs")
 if ($LASTEXITCODE -ne 0) { throw "CatCursorPet.exe 编译失败" }
 
 Write-Host "3/4 打包安装资源 payload.zip ..."
