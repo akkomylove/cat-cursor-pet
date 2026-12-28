@@ -671,6 +671,10 @@ internal class SettingsForm : Form
         else if (key == "randomTrick") app.randomTrickEnabled = val;
         else if (key == "trickStretch") app.trickStretchEnabled = val;
         else if (key == "trickMeow") app.trickMeowEnabled = val;
+        else if (key == "trickRoll") app.trickRollEnabled = val;
+        else if (key == "trickBelly") app.trickBellyEnabled = val;
+        else if (key == "trickTail") app.trickTailEnabled = val;
+        else if (key == "trickEat") app.trickEatEnabled = val;
         else if (key == "sleepEnabled") app.sleepEnabled = val;
         else if (key == "circleEnabled") app.circleEnabled = val;
         else if (key == "dragEnabled") app.dragEnabled = val;
@@ -695,7 +699,7 @@ internal class SettingsForm : Form
         badge.SetBounds(844, 26, 172, 32);
         Controls.Add(badge);
 
-        navSeg = new SegmentedControl(new string[] { "速度手感", "外观与光标", "动作自定义", "毛线球玩法", "拖拽抓起" });
+        navSeg = new SegmentedControl(new string[] { "速度手感", "外观与光标", "动作自定义", "趣味动作", "毛线球玩法", "拖拽抓起" });
         navSeg.Font = UiStyle.FH;
         navSeg.SetBounds(24, 88, 992, 42);
         navSeg.SelectedIndexChanged += delegate { SetPageIndex(navSeg.SelectedIndex); };
@@ -736,8 +740,8 @@ internal class SettingsForm : Form
         host.SetBounds(24, 140, 648, 608);
         Controls.Add(host);
 
-        pages = new Panel[5];
-        for (int i = 0; i < 5; i++)
+        pages = new Panel[6];
+        for (int i = 0; i < 6; i++)
         {
             pages[i] = new Panel();
             pages[i].BackColor = UiStyle.WindowBg;
@@ -751,8 +755,9 @@ internal class SettingsForm : Form
         BuildSpeedPage(pages[0]);
         BuildLookPage(pages[1]);
         BuildActionPage(pages[2]);
-        BuildYarnPage(pages[3]);
-        BuildDragPage(pages[4]);
+        BuildFunActionPage(pages[3]);
+        BuildYarnPage(pages[4]);
+        BuildDragPage(pages[5]);
     }
 
     private void SetPageIndex(int idx)
@@ -1006,6 +1011,60 @@ internal class SettingsForm : Form
         MakeLabel(card2, "右侧预览舞台点击动作胶囊即可试看，倍率改动立即变速。", UiStyle.FSmall, UiStyle.Muted, 22, 204, 604, 24, ContentAlignment.MiddleLeft);
     }
 
+
+    private void BuildFunActionPage(Panel p)
+    {
+        ModernCard card1 = new ModernCard();
+        card1.Title = "新增萌宠动作（一键试演）";
+        card1.SetBounds(0, 0, 648, 248);
+        p.Controls.Add(card1);
+
+        string[,] items = {
+            { "roll", "在地上打滚", "左右摇摆翻身冒爱心" },
+            { "bellyRub", "躺下摸肚肚", "翻肚皮露肉垫踩奶" },
+            { "tailWag", "坐着甩尾巴", "尾巴摇摆带弧线" },
+            { "eat", "低头干饭", "猫爪碗里干饭香" }
+        };
+        for (int i = 0; i < 4; i++)
+        {
+            int col = i % 2, row = i / 2;
+            Panel box = new Panel();
+            box.BackColor = Color.FromArgb(247, 248, 250);
+            box.SetBounds(22 + col * 308, 46 + row * 98, 296, 88);
+            MakeLabel(box, items[i, 1], UiStyle.FBody, UiStyle.Ink, 12, 6, 200, 24, ContentAlignment.MiddleLeft);
+            MakeLabel(box, items[i, 2], UiStyle.FSmall, UiStyle.Muted, 12, 30, 276, 20, ContentAlignment.MiddleLeft);
+
+            RoundButton bPrev = new RoundButton();
+            bPrev.Text = "右侧预览"; bPrev.Font = UiStyle.FSmall;
+            bPrev.SetBounds(12, 55, 126, 28);
+            string clipKey = items[i, 0];
+            bPrev.Click += delegate { SelectActionPreview(clipKey); };
+            box.Controls.Add(bPrev);
+
+            RoundButton bDesk = new RoundButton();
+            bDesk.Text = "桌面演一下"; bDesk.Font = UiStyle.FSmall;
+            bDesk.CustomBack = UiStyle.AccentSoft;
+            bDesk.SetBounds(152, 55, 130, 28);
+            bDesk.Click += delegate { app.RequestDesktopClipPublic(clipKey); };
+            box.Controls.Add(bDesk);
+            card1.Controls.Add(box);
+        }
+
+        ModernCard card2 = new ModernCard();
+        card2.Title = "加入空闲随机卖萌池与动作幅度";
+        card2.SetBounds(0, 262, 648, 210);
+        p.Controls.Add(card2);
+        AddHalfToggle(card2, "trickRoll", "随机打滚", 22, 46);
+        AddHalfToggle(card2, "trickTail", "随机甩尾巴", 326, 46);
+        AddHalfToggle(card2, "trickBelly", "随机摸肚肚", 22, 82);
+        AddHalfToggle(card2, "trickEat", "随机干饭（默认关）", 326, 82);
+        AddSliderRow(card2, "trickAmp", "新动作幅度倍率", "调节打滚摆幅、甩尾速度和摸肚肚的小肉垫频率",
+            40, 200, "×", 100, delegate(double v) { app.trickAmpScale = v; }, 118);
+
+        MakeLabel(p, "提示：随机卖萌间隔在「动作自定义」调；干饭默认不随机，点上方按钮即可开饭。",
+            UiStyle.FSmall, UiStyle.Muted, 22, 488, 604, 26, ContentAlignment.MiddleLeft);
+    }
+
     private void AddHalfToggle(Control parent, string key, string text, int x, int y)
     {
         MakeLabel(parent, text, UiStyle.FBody, UiStyle.InkSoft, x, y, 210, 28, ContentAlignment.MiddleLeft);
@@ -1177,7 +1236,7 @@ internal class SettingsForm : Form
         bDesktopAct.Click += delegate
         {
             if (mode == 2) app.SummonYarnNowPublic();
-            else if (mode == 3) app.StartDragDemoPublic();
+            else if (mode == 3 || curAct == "drag") app.StartDragDemoPublic();
             else app.RequestDesktopClipPublic(curAct);
         };
         card.Controls.Add(bDesktopAct);
@@ -1194,7 +1253,8 @@ internal class SettingsForm : Form
             { "idle", "待机" }, { "walk", "走路" }, { "run", "跑步" }, { "sit", "坐下" },
             { "lieDown", "躺下" }, { "sleep", "睡觉" }, { "wake", "醒来" },
             { "stretch", "伸懒腰" }, { "meow", "喵叫" }, { "pawLeft", "左爪" }, { "pawRight", "右爪" },
-            { "pawBoth", "双爪" }, { "loading", "加载" }, { "drag", "被拎起" }
+            { "pawBoth", "双爪" }, { "loading", "加载" }, { "drag", "被拎起" },
+            { "roll", "打滚" }, { "bellyRub", "摸肚肚" }, { "tailWag", "甩尾巴" }, { "eat", "干饭" }
         };
         actKeyOrder = new string[acts.GetLength(0)];
         for (int i = 0; i < acts.GetLength(0); i++)
@@ -1324,6 +1384,7 @@ internal class SettingsForm : Form
     {
         SetPreviewMode(0);
         curAct = clipKey;
+        if (clipKey == "bellyRub" || clipKey == "eat") curDir8 = 2;
         actClock = 0; pauseAfterOneShot = 0;
         playing = true;
         RefreshCompassAndSpeedHighlights();
@@ -1802,7 +1863,7 @@ internal class SettingsForm : Form
                 g.TranslateTransform(fx, fy);
                 ActionFx.DrawProcedural(g, clipDraw, bmp, (int)Math.Round(300 * zoom), ph, previewClock,
                     mode == 3 ? sSwing : (0.22 * Math.Sin(previewClock * 3.2)), mode == 3 ? (float)sLift300 : 34f, 1f,
-                    false, app.coat);
+                    false, app.coat, app.trickAmpScale, dirDraw);
                 g.Restore(pgs);
             }
             else
@@ -1893,6 +1954,7 @@ internal class SettingsForm : Form
             SetSliderAndLabel("yarnTempo", (int)Math.Round(app.yarnTempoScale * 100), "×", 100);
             SetSliderAndLabel("dragSwingScale", (int)Math.Round(app.dragSwingScale * 100), "×", 100);
             SetSliderAndLabel("dragHoldSec", (int)Math.Round(app.dragHoldSec * 10), "s", 10);
+            SetSliderAndLabel("trickAmp", (int)Math.Round(app.trickAmpScale * 100), "×", 100);
 
             sliders["dotSize"].SetValueSilent((int)Math.Round(app.dotSizeRatio * 100));
             valLabels["dotSize"].Text = "基准比例 " + app.dotSizeRatio.ToString("0.00");
@@ -1905,6 +1967,10 @@ internal class SettingsForm : Form
             checks["randomTrick"].Checked = app.randomTrickEnabled;
             checks["trickStretch"].Checked = app.trickStretchEnabled;
             checks["trickMeow"].Checked = app.trickMeowEnabled;
+            checks["trickRoll"].Checked = app.trickRollEnabled;
+            checks["trickBelly"].Checked = app.trickBellyEnabled;
+            checks["trickTail"].Checked = app.trickTailEnabled;
+            checks["trickEat"].Checked = app.trickEatEnabled;
             checks["sleepEnabled"].Checked = app.sleepEnabled;
             checks["circleEnabled"].Checked = app.circleEnabled;
             checks["dragEnabled"].Checked = app.dragEnabled;
