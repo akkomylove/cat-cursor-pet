@@ -56,6 +56,8 @@ internal class PetAppContext : ApplicationContext
     internal bool randomTrickEnabled = true;
     internal double randomTrickSec = 26.0;
     internal bool trickStretchEnabled = true;
+    internal bool trickRollEnabled = true, trickBellyEnabled = true, trickTailEnabled = true, trickEatEnabled = false;
+    internal double trickAmpScale = 1.0;
     internal bool trickMeowEnabled = true;
     internal bool clickPawEnabled = true;
     internal int leftClickMode = 0;
@@ -182,7 +184,7 @@ internal class PetAppContext : ApplicationContext
     }
     internal void RequestDesktopClipPublic(string clip)
     {
-        if (!string.IsNullOrEmpty(clip) && Clips.All.ContainsKey(clip) && !ActionFx.IsProcedural(clip)) pendingDemoClip = clip;
+        if (!string.IsNullOrEmpty(clip) && Clips.All.ContainsKey(clip)) pendingDemoClip = clip;
     }
 
     public PetAppContext(int selfTestSeconds, bool dbg, bool yarnTest, string settingsShotDir = null)
@@ -347,6 +349,11 @@ internal class PetAppContext : ApplicationContext
                             case "trickSec": if (isD) randomTrickSec = Clamp(dv, 10.0, 90.0); break;
                             case "trickStretch": if (isB) trickStretchEnabled = bv; break;
                             case "trickMeow": if (isB) trickMeowEnabled = bv; break;
+                            case "trickRoll": if (isB) trickRollEnabled = bv; break;
+                            case "trickBelly": if (isB) trickBellyEnabled = bv; break;
+                            case "trickTail": if (isB) trickTailEnabled = bv; break;
+                            case "trickEat": if (isB) trickEatEnabled = bv; break;
+                            case "trickAmp": if (isD) trickAmpScale = Clamp(dv, 0.4, 2.0); break;
                             case "clickPaw": if (isB) clickPawEnabled = bv; break;
                             case "leftMode": if (isI && iv >= 0 && iv <= 3) leftClickMode = iv; break;
                             case "yarnTempo": if (isD) yarnTempoScale = Clamp(dv, 0.5, 2.0); break;
@@ -395,6 +402,11 @@ internal class PetAppContext : ApplicationContext
             sb.Append("trickSec=").Append(InvD(randomTrickSec)).Append('\n');
             sb.Append("trickStretch=").Append(trickStretchEnabled).Append('\n');
             sb.Append("trickMeow=").Append(trickMeowEnabled).Append('\n');
+            sb.Append("trickRoll=").Append(trickRollEnabled).Append('\n');
+            sb.Append("trickBelly=").Append(trickBellyEnabled).Append('\n');
+            sb.Append("trickTail=").Append(trickTailEnabled).Append('\n');
+            sb.Append("trickEat=").Append(trickEatEnabled).Append('\n');
+            sb.Append("trickAmp=").Append(InvD(trickAmpScale)).Append('\n');
             sb.Append("clickPaw=").Append(clickPawEnabled).Append('\n');
             sb.Append("leftMode=").Append(leftClickMode).Append('\n');
             sb.Append("yarnTempo=").Append(InvD(yarnTempoScale)).Append('\n');
@@ -424,6 +436,7 @@ internal class PetAppContext : ApplicationContext
         awaySpeedBase = 420; awayReturnSec = 3.2; awayEnabled = true; awayMode = false;
         animSpeedScale = 1.0; idleToSitSec = 6.5; sitToLieSec = 9.0; sleepEnabled = true;
         randomTrickEnabled = true; randomTrickSec = 26.0; trickStretchEnabled = true; trickMeowEnabled = true;
+        trickRollEnabled = true; trickBellyEnabled = true; trickTailEnabled = true; trickEatEnabled = false; trickAmpScale = 1.0;
         clickPawEnabled = true; leftClickMode = 0; circleEnabled = true; yarnTempoScale = 1.0;
         dotColorHex = "#FFFFFF"; dotSizeRatio = 0.16;
         dragEnabled = true; dragHintCursor = true; dragSwingScale = 1.0; dragReleaseMode = 0;
@@ -1253,7 +1266,7 @@ internal class PetAppContext : ApplicationContext
             if (yarnMode) ExitYarnMode(false);
             resumeHoldClock = 0;
             SetClip(dc); clipClock = 0; idleClock = 0; PreloadCurrentClipFrames();
-            if (dc != "walk" && dc != "run") resumeHoldClock = 0.85;
+            if (dc != "walk" && dc != "run") resumeHoldClock = ActionFx.IsNewTrick(dc) ? 0.05 : 0.85;
         }
 
         if (pendingHeadPat)
@@ -1442,7 +1455,7 @@ internal class PetAppContext : ApplicationContext
         {
             double scaledT = clipClock * def.Speed;
             bool finished = scaledT >= def.Duration;
-            bool breakByMove = !yarnMode && resumeHoldClock <= 0 && !awayMode && !IsPaw(curClip) && curClip != "lieDown" && (distCursor > 125 * s || speed > 1000 * s);
+            bool breakByMove = !yarnMode && resumeHoldClock <= 0 && !awayMode && !IsPaw(curClip) && curClip != "lieDown" && (!ActionFx.IsNewTrick(curClip) || distCursor > 280 * s) && (distCursor > 125 * s || speed > 1000 * s);
             if (finished || breakByMove)
             {
                 string next;
@@ -1501,7 +1514,7 @@ internal class PetAppContext : ApplicationContext
         {
             idleClock += dt;
             walkStartTimer = 0; walkOffTimer = 0; runHoldTimer = 0;
-            if (curClip != "sit" && !IsPaw(curClip) && curClip != "meow") { SetClip("sit"); clipClock = 0; }
+            if (curClip != "sit" && !IsPaw(curClip) && curClip != "meow" && !ActionFx.IsNewTrick(curClip)) { SetClip("sit"); clipClock = 0; }
         }
         else if (!dragging)
         {
@@ -1528,7 +1541,7 @@ internal class PetAppContext : ApplicationContext
             }
             else
             {
-                if (walkStartTimer > 0.10 && !IsPaw(curClip) && curClip != "lieDown" && curClip != "wake")
+                if (walkStartTimer > 0.10 && !IsPaw(curClip) && !ActionFx.IsNewTrick(curClip) && curClip != "lieDown" && curClip != "wake")
                 {
                     SetClip("walk"); idleClock = Math.Min(idleClock, 0.5); walkOffTimer = 0;
                     PreloadCurrentClipFrames();
@@ -1547,8 +1560,8 @@ internal class PetAppContext : ApplicationContext
                 if (awayPlayTimer > 5.0 && (curClip == "idle" || curClip == "sit"))
                 {
                     awayPlayTimer = 0;
-                    int pick = (int)(nowMs / 517) % 4;
-                    string play = pick == 0 ? "meow" : (pick == 1 ? "stretch" : (pick == 2 ? "pawLeft" : "pawRight"));
+                    int pick = (int)(nowMs / 517) % 6;
+                    string play = pick == 0 ? "meow" : (pick == 1 ? "stretch" : (pick == 2 ? "pawLeft" : (pick == 3 ? "pawRight" : (pick == 4 ? "tailWag" : "roll"))));
                     curClip = play; clipClock = 0; idleClock = 0;
                     PreloadCurrentClipFrames();
                 }
@@ -1566,10 +1579,23 @@ internal class PetAppContext : ApplicationContext
                 if (randomTrickEnabled && randomClock > randomTrickSec && (curClip == "idle" || curClip == "sit"))
                 {
                     randomClock = 0;
-                    if (trickStretchEnabled && trickMeowEnabled) curClip = rng.Next(2) == 0 ? "stretch" : "meow";
-                    else if (trickStretchEnabled) curClip = "stretch";
-                    else if (trickMeowEnabled) curClip = "meow";
-                    if (curClip == "stretch" || curClip == "meow") { clipClock = 0; PreloadCurrentClipFrames(); }
+                    List<string> pool = new List<string>();
+                    if (trickStretchEnabled) pool.Add("stretch");
+                    if (trickMeowEnabled) pool.Add("meow");
+                    if (trickRollEnabled) pool.Add("roll");
+                    if (trickBellyEnabled) pool.Add("bellyRub");
+                    if (trickTailEnabled) pool.Add("tailWag");
+                    if (trickEatEnabled) pool.Add("eat");
+                    if (pool.Count > 0)
+                    {
+                        string pickT = pool[rng.Next(pool.Count)];
+                        curClip = pickT; clipClock = 0; idleClock = 0;
+                        PreloadCurrentClipFrames();
+                        if (pickT == "roll") ShowBubble("在地上打个滚~", 1.8);
+                        else if (pickT == "bellyRub") ShowBubble("摸摸小肚肚~", 2.0);
+                        else if (pickT == "tailWag") ShowBubble("尾巴摇摇~", 1.6);
+                        else if (pickT == "eat") ShowBubble("开饭啦，咔哧咔哧", 2.0);
+                    }
                 }
             }
         }
@@ -1608,7 +1634,7 @@ internal class PetAppContext : ApplicationContext
             if (idx >= cur.Count) idx = cur.Count - 1;
 
             bool proc = ActionFx.IsProcedural(curClip);
-            RenderFrame(frames[idx], winX, winY, yarnMode, proc ? curClip : null, proc ? (localT / cur.Duration) : 0);
+            RenderFrame(frames[idx], winX, winY, yarnMode, proc ? curClip : null, proc ? (localT / cur.Duration) : 0, ndir);
             lastIdx = idx;
             if (debugLog)
             {
@@ -1630,6 +1656,112 @@ internal class PetAppContext : ApplicationContext
                 }
             }
         }
+    }
+
+
+    internal void StartActionsTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { RunActionsAutoTest(dir); }); }
+
+    private void RunActionsAutoTest(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            Thread.Sleep(1200);
+            byte[] origSettings = File.Exists(settingsFile) ? File.ReadAllBytes(settingsFile) : null;
+            string[] tricks = { "roll", "bellyRub", "tailWag", "eat" };
+            double[] durs = { 2.4, 3.2, 2.6, 3.2 };
+            bool framesOk = true;
+            Bitmap sheet = new Bitmap(300 * 6, 300 * tricks.Length, PixelFormat.Format32bppArgb);
+            using (Graphics sg = Graphics.FromImage(sheet))
+            {
+                sg.Clear(Color.FromArgb(235, 237, 240));
+                sg.SmoothingMode = SmoothingMode.AntiAlias;
+                for (int t = 0; t < tricks.Length; t++)
+                {
+                    for (int d = 0; d < 4; d++)
+                    {
+                        string bp = ActionFx.BaseFramePath(framesDir, coat, tricks[t], 0, 24, d * 2);
+                        if (!File.Exists(bp)) framesOk = false;
+                    }
+                    for (int k = 0; k < 6; k++)
+                    {
+                        double ph = (k + 0.5) / 6.0;
+                        int d8 = (tricks[t] == "tailWag") ? 2 : ((k % 2 == 1 && tricks[t] == "eat") ? 6 : 2);
+                        string bp = ActionFx.BaseFramePath(framesDir, coat, tricks[t], 0, 24, d8);
+                        using (Bitmap baseBmp = new Bitmap(bp))
+                        {
+                                                        GraphicsState gs = sg.Save();
+                            sg.TranslateTransform(k * 300f, t * 300f);
+                            ActionFx.DrawProcedural(sg, tricks[t], baseBmp, 300, ph, ph * 2.4 + t, 0, 0f, 1f, false, coat, 1.0, d8);
+                            sg.Restore(gs);
+                            // Count opaque pixels in the drawn cell
+                            int nonBg = 0;
+                            Bitmap cell = new Bitmap(300, 300);
+                            using (Graphics cg = Graphics.FromImage(cell))
+                            {
+                                cg.Clear(Color.FromArgb(235, 237, 240));
+                                ActionFx.DrawProcedural(cg, tricks[t], baseBmp, 300, ph, ph * 2.4 + t, 0, 0f, 1f, false, coat, 1.0, d8);
+                            }
+                            for (int yy = 40; yy < 290; yy += 6)
+                                for (int xx = 10; xx < 290; xx += 6)
+                                {
+                                    Color cc = cell.GetPixel(xx, yy);
+                                    if (Math.Abs(cc.R - 235) + Math.Abs(cc.G - 237) + Math.Abs(cc.B - 240) > 18) nonBg++;
+                                }
+                            cell.Dispose();
+                            if (nonBg < 120) framesOk = false;
+                        }
+                    }
+                }
+            }
+            string sheetPath = Path.Combine(dir, "new_actions_sheet.png");
+            sheet.Save(sheetPath, ImageFormat.Png);
+            sheet.Dispose();
+
+            // Live desktop playback + natural transition check for each new action
+            bool allEntered = true, allExited = true, allRendered = true;
+            for (int t = 0; t < tricks.Length; t++)
+            {
+                string clip = tricks[t];
+                win.Invoke(new Action(delegate
+                {
+                    if (yarnMode) ExitYarnMode(false);
+                    if (dragging) EndDrag();
+                    stayPutActive = false;
+                    pendingDemoClip = clip;
+                }));
+                Thread.Sleep(350);
+                string seen = "";
+                int pxSeen = 0;
+                win.Invoke(new Action(delegate { seen = curClip; pxSeen = (int)lastOpaquePixels; }));
+                bool entered = (seen == clip) && pxSeen > 1500;
+                Thread.Sleep((int)((durs[t] + 0.75) * 1000));
+                string after = "";
+                win.Invoke(new Action(delegate { after = curClip; }));
+                bool exited = (after != clip);
+                allEntered = allEntered && entered;
+                allExited = allExited && exited;
+                allRendered = allRendered && pxSeen > 1500;
+                Log("ActionsTest step " + clip + " entered=" + seen + " px=" + pxSeen + " after=" + after);
+            }
+
+            // Toggle persistence round-trip
+            bool persistOk = false;
+            win.Invoke(new Action(delegate
+            {
+                trickRollEnabled = false; trickBellyEnabled = true; trickTailEnabled = false; trickEatEnabled = true; trickAmpScale = 1.35;
+                SaveSettings();
+                trickRollEnabled = true; trickTailEnabled = true; trickAmpScale = 1.0;
+                LoadSettings();
+                persistOk = (!trickRollEnabled && trickBellyEnabled && !trickTailEnabled && trickEatEnabled && Math.Abs(trickAmpScale - 1.35) < 0.001);
+                if (origSettings != null) File.WriteAllBytes(settingsFile, origSettings);
+                LoadSettings();
+            }));
+            bool allOk = framesOk && allEntered && allExited && allRendered && persistOk;
+            Log(string.Format("ActionsSummary framesOk={0} allEntered={1} allExited={2} allRendered={3} persistOk={4} ALL_OK={5}",
+                framesOk, allEntered, allExited, allRendered, persistOk, allOk));
+        }
+        catch (Exception ex) { Log("ActionsTest err " + ex.Message); }
     }
 
     internal void StartDragTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { RunDragAutoTest(dir); }); }
@@ -1771,8 +1903,9 @@ internal class PetAppContext : ApplicationContext
                 { "0", "0", "walk", "tab1_speed.png" },
                 { "1", "1", "", "tab2_look.png" },
                 { "2", "2", "", "tab3_actions_yarn.png" },
-                { "3", "0", "meow", "tab4_yarn_action.png" },
-                { "4", "3", "", "tab5_drag.png" }
+                { "3", "0", "bellyRub", "tab4_fun_actions.png" },
+                { "4", "2", "", "tab5_yarn.png" },
+                { "5", "3", "", "tab6_drag.png" }
             };
             for (int i = 0; i < steps.GetLength(0); i++)
             {
@@ -1941,7 +2074,7 @@ internal class PetAppContext : ApplicationContext
 
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
 
-    private void RenderFrame(Bitmap frame, int winX, int winY, bool withYarn, string procClip = null, double procPhase = 0)
+    private void RenderFrame(Bitmap frame, int winX, int winY, bool withYarn, string procClip = null, double procPhase = 0, int procDir8 = 2)
     {
         if (frame == null || canvas == null) return;
         using (Graphics g = Graphics.FromImage(canvas))
@@ -1967,7 +2100,7 @@ internal class PetAppContext : ApplicationContext
                 }
                 bool hoverRing = !dragging && dragHintCursor && HitCatHead(mpLastX, mpLastY);
                 ActionFx.DrawProcedural(g, procClip, frame, winPx, procPhase, Environment.TickCount / 1000.0,
-                    swingAngle, (float)liftHeightPx, sq, hoverRing, coat);
+                    swingAngle, (float)liftHeightPx, sq, hoverRing, coat, trickAmpScale, procDir8);
             }
             else
             {
@@ -2052,15 +2185,17 @@ internal static class Program
         Native.EnableBestDpiAwareness();
         int selfTest = 0;
         bool dbg = false, yarnTest = false;
-        string settingsShotDir = null, dragTestDirArg = null;
+        string settingsShotDir = null, dragTestDirArg = null, actionsTestDirArg = null;
         foreach (string a in args)
         {
             if (a == "--selftest") selfTest = 25;
             if (a.StartsWith("--selftest:")) int.TryParse(a.Substring(11), out selfTest);
             if (a.StartsWith("--secs=")) int.TryParse(a.Substring(7), out selfTest);
             if (a == "--yarn-test") { yarnTest = true; dbg = true; selfTest = 17; }
-            if (a == "--settings-test") { settingsShotDir = Path.Combine(Path.GetTempPath(), "CatCursorSettingsShots"); dbg = true; selfTest = 24; }
-            if (a.StartsWith("--settings-dir=")) settingsShotDir = a.Substring(14);
+            if (a == "--settings-test") { settingsShotDir = Path.Combine(Path.GetTempPath(), "CatCursorSettingsShots"); dbg = true; selfTest = 28; }
+            if (a.StartsWith("--settings-dir=")) settingsShotDir = a.Substring(15);
+            if (a == "--actions-test") { actionsTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorActionsTest"); dbg = true; selfTest = 40; }
+            if (a.StartsWith("--actions-dir=")) actionsTestDirArg = a.Substring(14);
             if (a == "--drag-test") { dragTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorDragTest"); dbg = true; selfTest = 26; }
             if (a.StartsWith("--drag-dir=")) dragTestDirArg = a.Substring(11);
             if (a == "--debug") { dbg = true; if (selfTest <= 0) selfTest = 15; }
@@ -2069,6 +2204,7 @@ internal static class Program
         Application.SetCompatibleTextRenderingDefault(false);
         PetAppContext ctx = new PetAppContext(selfTest, dbg, yarnTest, settingsShotDir);
         if (dragTestDirArg != null) ctx.StartDragTestExternal(dragTestDirArg);
+        if (actionsTestDirArg != null) ctx.StartActionsTestExternal(actionsTestDirArg);
         Application.Run(ctx);
     }
 }

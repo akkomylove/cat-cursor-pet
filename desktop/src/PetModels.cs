@@ -41,7 +41,11 @@ internal static class Clips
         { "stretch", new ClipDef("stretch", 16, 2.8,  false, 4, 1.0, "sit") },
         { "meow",    new ClipDef("meow",    16, 1.1,  false, 4, 1.0, "idle") },
         { "loading", new ClipDef("loading", 16, 3.2,  true,  4, 1.3, null) },
-        { "drag",    new ClipDef("drag",    16, 1.4,  true,  8, 1.0, null) }
+        { "drag",    new ClipDef("drag",    16, 1.4,  true,  8, 1.0, null) },
+        { "roll",    new ClipDef("roll",    24, 2.4,  false, 4, 1.0, "idle") },
+        { "bellyRub",new ClipDef("bellyRub",24, 3.2,  false, 4, 1.0, "sit") },
+        { "tailWag", new ClipDef("tailWag", 24, 2.6,  false, 4, 1.0, "sit") },
+        { "eat",     new ClipDef("eat",     24, 3.2,  false, 4, 1.0, "sit") }
     };
 }
 
