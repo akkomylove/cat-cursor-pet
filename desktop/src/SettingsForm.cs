@@ -552,6 +552,12 @@ internal class SettingsForm : Form
     private PointF lastMouseInStage = new PointF(-1, -1);
     private DateTime mouseLeaveTime = DateTime.MinValue;
 
+    // Stage drag interaction state for preview mode 3
+    private bool sDragging = false, sAutoDrag = false;
+    private double sGrabOffX = 0, sGrabOffY = 0, sMouseStageX = 154, sMouseStageY = 110;
+    private double sSwing = 0, sSwingVel = 0, sLift300 = 0, sSquash = 1f, sAutoT = 0, sLastManual = -100;
+    private PointF sLastMouseStage = new PointF(154, 110);
+
     // Local yarn sim state for preview mode 2
     private double ybHomeX = 184, ybHomeY = 172, ybOffX = 0, ybOffY = 0, ybVx = 0, ybVy = 0, ybH = 0, ybVz = 0, ybRoll = 0;
     private double ybPlayTimer = 0, ybNextSwat = 1.2, ybClock = 0;
@@ -571,6 +577,8 @@ internal class SettingsForm : Form
     private readonly Dictionary<string, Label> valLabels = new Dictionary<string, Label>();
     private readonly Dictionary<string, ToggleSwitch> checks = new Dictionary<string, ToggleSwitch>();
     private ModernDropdown cbLeftMode;
+    private ModernDropdown cbDragRelease;
+    private string[] actKeyOrder = new string[0];
     private SkinCard[] skinCards;
     private Button[] colorSwatches;
     private readonly Color[] swatchColors = {
@@ -665,6 +673,8 @@ internal class SettingsForm : Form
         else if (key == "trickMeow") app.trickMeowEnabled = val;
         else if (key == "sleepEnabled") app.sleepEnabled = val;
         else if (key == "circleEnabled") app.circleEnabled = val;
+        else if (key == "dragEnabled") app.dragEnabled = val;
+        else if (key == "dragHintCursor") app.dragHintCursor = val;
         AfterAnyChange();
         if (key == "dotEnabled" || key == "catVisible") RefreshControlsLight();
     }
@@ -685,7 +695,7 @@ internal class SettingsForm : Form
         badge.SetBounds(844, 26, 172, 32);
         Controls.Add(badge);
 
-        navSeg = new SegmentedControl(new string[] { "速度手感", "外观与光标", "动作自定义", "毛线球玩法" });
+        navSeg = new SegmentedControl(new string[] { "速度手感", "外观与光标", "动作自定义", "毛线球玩法", "拖拽抓起" });
         navSeg.Font = UiStyle.FH;
         navSeg.SetBounds(24, 88, 992, 42);
         navSeg.SelectedIndexChanged += delegate { SetPageIndex(navSeg.SelectedIndex); };
@@ -726,11 +736,13 @@ internal class SettingsForm : Form
         host.SetBounds(24, 140, 648, 608);
         Controls.Add(host);
 
-        pages = new Panel[4];
-        for (int i = 0; i < 4; i++)
+        pages = new Panel[5];
+        for (int i = 0; i < 5; i++)
         {
             pages[i] = new Panel();
             pages[i].BackColor = UiStyle.WindowBg;
+            pages[i].AutoScroll = false;
+            pages[i].AutoScrollMargin = new Size(0, 14);
             pages[i].SetBounds(0, 0, 648, 608);
             pages[i].Visible = (i == 0);
             host.Controls.Add(pages[i]);
@@ -740,6 +752,7 @@ internal class SettingsForm : Form
         BuildLookPage(pages[1]);
         BuildActionPage(pages[2]);
         BuildYarnPage(pages[3]);
+        BuildDragPage(pages[4]);
     }
 
     private void SetPageIndex(int idx)
@@ -1051,6 +1064,54 @@ internal class SettingsForm : Form
         }
     }
 
+    private void BuildDragPage(Panel p)
+    {
+        ModernCard card1 = new ModernCard();
+        card1.Title = "猫头悬停与抓起拖拽";
+        card1.SetBounds(0, 0, 648, 420);
+        p.Controls.Add(card1);
+
+        AddToggleRow(card1, "dragEnabled", "开启按住猫头拖拽移动", "鼠标移到小猫头上按住左键即可拎起拖拽，轻轻点一下头会喵一声回应", 48, true);
+        AddToggleRow(card1, "dragHintCursor", "悬停猫头显示手型光标与提示圈", "移上猫头变成手型并亮出金色虚线小圈，抓取过程不穿透到底下图标", 104, true);
+
+        MakeLabel(card1, "松手后行为", UiStyle.FBody, UiStyle.InkSoft, 22, 164, 260, 30, ContentAlignment.MiddleLeft);
+        cbDragRelease = new ModernDropdown();
+        cbDragRelease.Items.AddRange(new string[] { "原地歇一会儿再追鼠标（推荐）", "松手后立即追上鼠标", "原地留守（鼠标走远再回来）" });
+        cbDragRelease.SetBounds(376, 162, 250, 32);
+        cbDragRelease.SelectedIndexChanged += delegate
+        {
+            if (!syncing && cbDragRelease.SelectedIndex >= 0) { app.dragReleaseMode = cbDragRelease.SelectedIndex; AfterAnyChange(); }
+        };
+        card1.Controls.Add(cbDragRelease);
+
+        AddSliderRow(card1, "dragSwingScale", "拎起摇晃幅度", "拖动时小猫随速度甩动摆动的幅度倍率",
+            30, 200, "×", 100, delegate(double v) { app.dragSwingScale = v; }, 206);
+        AddSliderRow(card1, "dragHoldSec", "松手原地停留时间", "选择「原地歇一会儿」时的停留秒数",
+            5, 80, "s", 10, delegate(double v) { app.dragHoldSec = v; }, 280);
+
+        MakeDivider(card1, 22, 358, 604);
+        MakeLabel(card1, "快捷键提示：按住 Ctrl+Shift 再点左键仍然优先放毛线球，不会触发抓猫。", UiStyle.FSmall, UiStyle.Muted, 22, 366, 604, 26, ContentAlignment.MiddleLeft);
+
+        ModernCard card2 = new ModernCard();
+        card2.Title = "马上体验与舞台预览";
+        card2.SetBounds(0, 432, 648, 168);
+        p.Controls.Add(card2);
+
+        RoundButton bDemo = new RoundButton();
+        bDemo.Text = "演示：把桌面小猫拎起来晃一晃"; bDemo.CustomBack = UiStyle.AccentSoft;
+        bDemo.SetBounds(22, 52, 294, 40); bDemo.Font = UiStyle.FH;
+        bDemo.Click += delegate { app.StartDragDemoPublic(); };
+        card2.Controls.Add(bDemo);
+
+        RoundButton bStageDemo = new RoundButton();
+        bStageDemo.Text = "在右侧舞台里试着拖一拖";
+        bStageDemo.SetBounds(330, 52, 296, 40); bStageDemo.Font = UiStyle.FH;
+        bStageDemo.Click += delegate { SetPreviewMode(3); };
+        card2.Controls.Add(bStageDemo);
+
+        MakeLabel(card2, "拖得越快小猫晃得越欢；松手后按你选择的模式落地，并会播一小段落地缓冲。", UiStyle.FSmall, UiStyle.Muted, 22, 104, 604, 24, ContentAlignment.MiddleLeft);
+    }
+
     private Image MakeCatThumb(string coatKey, int size)
     {
         string fp = Path.Combine(app.framesDir, coatKey, "idle_2_0.png");
@@ -1079,36 +1140,50 @@ internal class SettingsForm : Form
         card.SetBounds(684, 140, 332, 608);
         Controls.Add(card);
 
-        modeSeg = new SegmentedControl(new string[] { "动作预览", "跟手模拟", "玩球预览" });
+        modeSeg = new SegmentedControl(new string[] { "动作", "跟手", "玩球", "拖拽" });
         modeSeg.Font = UiStyle.FBody;
         modeSeg.SetBounds(12, 14, 308, 34);
         modeSeg.SelectedIndexChanged += delegate { if (!syncing) ApplyModeSwitch(modeSeg.SelectedIndex); };
         card.Controls.Add(modeSeg);
 
         stage = new StageBox();
-        stage.SetBounds(12, 58, 308, 228);
+        stage.SetBounds(12, 54, 308, 212);
         stage.PaintStage = RenderStage;
-        stage.MouseMove += delegate(object s, MouseEventArgs e) { lastMouseInStage = new PointF(e.X, e.Y); mouseLeaveTime = DateTime.Now; };
+        stage.MouseMove += delegate(object s, MouseEventArgs e)
+        {
+            lastMouseInStage = new PointF(e.X, e.Y); mouseLeaveTime = DateTime.Now;
+            if (mode == 3) OnStageDragMouseMove(e.X, e.Y, e.Button == MouseButtons.Left);
+            else stage.Cursor = Cursors.Default;
+        };
+        stage.MouseDown += delegate(object s, MouseEventArgs e)
+        {
+            if (mode == 3 && e.Button == MouseButtons.Left) OnStageDragMouseDown(e.X, e.Y);
+        };
+        stage.MouseUp += delegate(object s, MouseEventArgs e)
+        {
+            if (mode == 3 && e.Button == MouseButtons.Left) OnStageDragMouseUp();
+        };
         stage.MouseLeave += delegate { mouseLeaveTime = DateTime.MinValue; };
         card.Controls.Add(stage);
 
-        lblModeHint = MakeLabel(card, "", UiStyle.FSmall, UiStyle.Muted, 14, 292, 304, 22, ContentAlignment.MiddleLeft);
-        MakeLabel(card, "动作试看", UiStyle.FSmall, UiStyle.InkSoft, 14, 320, 110, 26, ContentAlignment.MiddleLeft);
+        lblModeHint = MakeLabel(card, "", UiStyle.FSmall, UiStyle.Muted, 14, 270, 304, 22, ContentAlignment.MiddleLeft);
+        MakeLabel(card, "动作试看", UiStyle.FSmall, UiStyle.InkSoft, 14, 296, 110, 26, ContentAlignment.MiddleLeft);
 
         RoundButton bDesktopAct = new RoundButton();
         bDesktopAct.Text = "让桌面小猫也来一下";
         bDesktopAct.CustomBack = UiStyle.AccentSoft;
-        bDesktopAct.SetBounds(128, 318, 192, 28);
+        bDesktopAct.SetBounds(128, 294, 192, 28);
         bDesktopAct.Font = UiStyle.FSmall;
         bDesktopAct.Click += delegate
         {
             if (mode == 2) app.SummonYarnNowPublic();
+            else if (mode == 3) app.StartDragDemoPublic();
             else app.RequestDesktopClipPublic(curAct);
         };
         card.Controls.Add(bDesktopAct);
 
         FlowLayoutPanel flow = new FlowLayoutPanel();
-        flow.SetBounds(12, 350, 308, 126);
+        flow.SetBounds(12, 328, 308, 148);
         flow.WrapContents = true;
         flow.FlowDirection = FlowDirection.LeftToRight;
         flow.Padding = new Padding(0);
@@ -1119,14 +1194,16 @@ internal class SettingsForm : Form
             { "idle", "待机" }, { "walk", "走路" }, { "run", "跑步" }, { "sit", "坐下" },
             { "lieDown", "躺下" }, { "sleep", "睡觉" }, { "wake", "醒来" },
             { "stretch", "伸懒腰" }, { "meow", "喵叫" }, { "pawLeft", "左爪" }, { "pawRight", "右爪" },
-            { "pawBoth", "双爪" }, { "loading", "加载" }
+            { "pawBoth", "双爪" }, { "loading", "加载" }, { "drag", "被拎起" }
         };
+        actKeyOrder = new string[acts.GetLength(0)];
         for (int i = 0; i < acts.GetLength(0); i++)
         {
             RoundButton b = new RoundButton();
             b.Text = acts[i, 1];
-            b.Size = new Size(72, 27);
-            b.Margin = new Padding(0, 0, 5, 5);
+            b.Size = new Size(70, 25);
+            b.Margin = new Padding(0, 0, 6, 4);
+            actKeyOrder[i] = acts[i, 0];
             b.Font = UiStyle.FSmall;
             string clipKey = acts[i, 0];
             b.Click += delegate { SelectActionPreview(clipKey); };
@@ -1147,14 +1224,14 @@ internal class SettingsForm : Form
                 int d = dirGrid[r, c];
                 if (d < 0)
                 {
-                    MakeLabel(card, "向", UiStyle.FSmall, UiStyle.Muted, 14 + c * 30, 488 + r * 28, 28, 27, ContentAlignment.MiddleCenter);
+                    MakeLabel(card, "向", UiStyle.FSmall, UiStyle.Muted, 14 + c * 26, 480 + r * 24, 25, 23, ContentAlignment.MiddleCenter);
                 }
                 else
                 {
                     RoundButton b = new RoundButton();
                     b.Text = arrowGrid[r, c];
-                    b.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
-                    b.SetBounds(14 + c * 30, 488 + r * 28, 28, 27);
+                    b.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+                    b.SetBounds(14 + c * 26, 480 + r * 24, 25, 23);
                     int dd = d;
                     b.Click += delegate { curDir8 = dd; if (mode != 0) SetPreviewMode(0); RefreshCompassAndSpeedHighlights(); };
                     card.Controls.Add(b);
@@ -1164,21 +1241,21 @@ internal class SettingsForm : Form
         }
 
         RoundButton bPrev = new RoundButton();
-        bPrev.Text = "<"; bPrev.SetBounds(108, 488, 32, 27);
+        bPrev.Text = "<"; bPrev.SetBounds(100, 480, 30, 25);
         bPrev.Click += delegate { playing = false; StepFrame(-1); UpdatePlayBtn(); };
         card.Controls.Add(bPrev);
 
         btnPlayPause = new RoundButton();
-        btnPlayPause.Text = "暂停"; btnPlayPause.SetBounds(144, 488, 60, 27);
+        btnPlayPause.Text = "暂停"; btnPlayPause.SetBounds(134, 480, 56, 25);
         btnPlayPause.Click += delegate { TogglePlayPause(); };
         card.Controls.Add(btnPlayPause);
 
         RoundButton bNext = new RoundButton();
-        bNext.Text = ">"; bNext.SetBounds(208, 488, 32, 27);
+        bNext.Text = ">"; bNext.SetBounds(194, 480, 30, 25);
         bNext.Click += delegate { playing = false; StepFrame(1); UpdatePlayBtn(); };
         card.Controls.Add(bNext);
 
-        lblFrameInfo = MakeLabel(card, "1 / 16", UiStyle.FSmall, UiStyle.InkSoft, 244, 488, 80, 27, ContentAlignment.MiddleLeft);
+        lblFrameInfo = MakeLabel(card, "1 / 16", UiStyle.FSmall, UiStyle.InkSoft, 230, 480, 80, 25, ContentAlignment.MiddleLeft);
 
         double[] rates = { 0.25, 0.5, 1.0, 2.0 };
         string[] rLabels = { "0.25x", "0.5x", "1x", "2x" };
@@ -1186,7 +1263,7 @@ internal class SettingsForm : Form
         {
             RoundButton rb = new RoundButton();
             rb.Text = rLabels[i]; rb.Tag = rates[i];
-            rb.SetBounds(108 + i * 53, 520, 50, 27);
+            rb.SetBounds(100 + i * 52, 512, 49, 25);
             rb.Font = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular);
             double rv = rates[i];
             rb.Click += delegate { rateMul = rv; RefreshCompassAndSpeedHighlights(); };
@@ -1196,7 +1273,7 @@ internal class SettingsForm : Form
 
         frameSlider = new NiceSlider();
         frameSlider.Minimum = 0; frameSlider.Maximum = 15;
-        frameSlider.SetBounds(14, 578, 304, 26);
+        frameSlider.SetBounds(14, 548, 304, 26);
         frameSlider.ValueChanged += delegate
         {
             if (mode == 0 && !syncing)
@@ -1222,6 +1299,12 @@ internal class SettingsForm : Form
             sCurClip = "idle"; sClipClock = 0; sIdleClock = 0; sWalkStart = 0; sWalkOff = 0; sRunHold = 0;
         }
         if (m == 2) InitLocalYarnSim();
+        if (m == 3)
+        {
+            sDragging = false; sAutoDrag = false; sLift300 = 0; sSwing = 0; sSwingVel = 0; sSquash = 1f;
+            sx = 154; sy = 138; svx = 0; svy = 0; sh = 0;
+            sCurClip = "sit"; sClipClock = 0; lastShownIdx = -1;
+        }
         RefreshCompassAndSpeedHighlights();
         UpdatePlayBtn();
     }
@@ -1284,13 +1367,12 @@ internal class SettingsForm : Form
             kv.Value.ActiveStyle = (mode == 0 && int.Parse(kv.Key) == curDir8);
         foreach (KeyValuePair<double, RoundButton> kv in speedPills)
             kv.Value.ActiveStyle = Math.Abs(kv.Key - rateMul) < 0.001;
-        string[] actKeys = { "idle", "walk", "run", "sit", "lieDown", "sleep", "wake", "stretch", "meow", "pawLeft", "pawRight", "pawBoth", "loading" };
-        for (int i = 0; i < actKeys.Length && i < actButtons.Count; i++)
-            actButtons[i].ActiveStyle = (mode == 0 && actKeys[i] == curAct);
+        for (int i = 0; i < actKeyOrder.Length && i < actButtons.Count; i++)
+            actButtons[i].ActiveStyle = (mode == 0 && actKeyOrder[i] == curAct);
 
         lblModeHint.Text = mode == 0 ? "左下圆盘调朝向 · 下方滑块逐帧查看"
             : (mode == 1 ? "鼠标移入舞台试试 · 移出自动演示"
-            : "拍球间隔一调就变 · 实时演示");
+            : (mode == 3 ? "按住舞台里小猫的头拖一拖试试" : "拍球间隔一调就变 · 实时演示"));
     }
 
     private Bitmap[] LoadPreviewFrames(string clip, int dir8)
@@ -1311,7 +1393,9 @@ internal class SettingsForm : Form
         Bitmap[] loaded = new Bitmap[def.Count];
         for (int i = 0; i < def.Count; i++)
         {
-            string fp = Path.Combine(dirPath, string.Format("{0}_{1}_{2}.png", clip, d, i));
+            string fp = ActionFx.IsProcedural(clip)
+                ? ActionFx.BaseFramePath(app.framesDir, pCacheCoat, clip, i, def.Count, dir8)
+                : Path.Combine(dirPath, string.Format("{0}_{1}_{2}.png", clip, d, i));
             try { if (File.Exists(fp)) loaded[i] = new Bitmap(fp); } catch { }
         }
         pCache[key] = loaded;
@@ -1395,6 +1479,10 @@ internal class SettingsForm : Form
             if (!ybHomeInitDone) InitLocalYarnSim();
             StepYarnPreviewSim(dt, zoom);
         }
+        else if (mode == 3)
+        {
+            StepStageDragSim(dt, zoom);
+        }
 
         stage.Invalidate();
     }
@@ -1405,6 +1493,106 @@ internal class SettingsForm : Form
         if (zoom < 0.34) zoom = 0.34;
         if (zoom > 1.1) zoom = 1.1;
         return zoom;
+    }
+
+    private void OnStageDragMouseDown(float x, float y)
+    {
+        double z = GetStageZoom();
+        double hx = sx, hy = sy - 30 * zoom;
+        double dx = (x - hx) / (62 * z), dy = (y - hy) / (64 * z);
+        if (dx * dx + dy * dy <= 1.6)
+        {
+            sDragging = true; sAutoDrag = false; sLastManual = previewClock;
+            sGrabOffX = sx - x; sGrabOffY = sy - y;
+            sMouseStageX = x; sMouseStageY = y;
+            sLastMouseStage = new PointF(x, y);
+            stage.Capture = true; stage.Cursor = Cursors.SizeAll;
+        }
+    }
+
+    private double zoomTmp = 0.7;
+    private double zoom { get { return GetStageZoom(); } }
+
+    private void OnStageDragMouseMove(float x, float y, bool lmb)
+    {
+        sMouseStageX = x; sMouseStageY = y;
+        if (sDragging)
+        {
+            double tx = x + sGrabOffX, ty = y + sGrabOffY;
+            double vx = (tx - sx) / 0.033;
+            sSwingVel += ((-tx * 0.0 + Clamp(-vx * 0.0006 * app.dragSwingScale, -0.5, 0.5) - sSwing) * 34.0 - 4.5 * sSwingVel) * 0.033;
+            sx += (tx - sx) * 0.45; sy += (ty - sy) * 0.45;
+            sx = Math.Max(40, Math.Min(stage.Width - 40, sx));
+            sy = Math.Max(58, Math.Min(stage.Height - 32, sy));
+            sLastManual = previewClock;
+        }
+        else
+        {
+            double hx = sx, hy = sy - 28 * zoom;
+            stage.Cursor = (Math.Abs(x - hx) < 50 * zoom && Math.Abs(y - hy) < 48 * zoom) ? Cursors.Hand : Cursors.Default;
+        }
+        sLastMouseStage = new PointF(x, y);
+    }
+
+    private static double Clamp(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+    private void OnStageDragMouseUp()
+    {
+        if (!sDragging) return;
+        sDragging = false; sLastManual = previewClock;
+        stage.Capture = false;
+        sCurClip = "sit"; sClipClock = 0; sLift300 = 0;
+    }
+
+    private void StepStageDragSim(double dt, double zoom)
+    {
+        sLastManual += 0; // tracked against previewClock
+        if (!sDragging)
+        {
+            // Periodic automatic lift demo every ~8s when user is idle
+            double idleFor = previewClock - sLastManual;
+            if (sAutoDrag)
+            {
+                sAutoT += dt;
+                sCurClip = "drag";
+                double tx = 154 + Math.Sin(sAutoT * 2.8) * 66;
+                double ty = 122 + Math.Cos(sAutoT * 3.1) * 22;
+                sSwingVel += ((-sSwing * 30.0) - 4.5 * sSwingVel + Math.Cos(sAutoT * 2.8) * 1.8) * dt;
+                sSwing += sSwingVel * dt;
+                sx += (tx - sx) * (1.0 - Math.Exp(-dt / 0.09));
+                sy += (ty - sy) * (1.0 - Math.Exp(-dt / 0.09));
+                sLift300 += (38.0 - sLift300) * (1.0 - Math.Exp(-dt / 0.14));
+                if (sAutoT >= 3.0) { sAutoDrag = false; sCurClip = "sit"; sClipClock = 0; sLift300 = 0; }
+            }
+            else
+            {
+                if (idleFor > 5.5 && idleFor < 9.5)
+                {
+                    sAutoDrag = true; sAutoT = 0; sLastManual = previewClock - 0.1;
+                }
+                sCurClip = (curAct == "drag" ? "sit" : sCurClip);
+                if (sCurClip != "sit") sCurClip = "sit";
+                sLift300 += (0 - sLift300) * (1.0 - Math.Exp(-dt / 0.1));
+                sSwing += (0 - sSwing) * (1.0 - Math.Exp(-dt / 0.1));
+                sx += (154 - sx) * (1.0 - Math.Exp(-dt / 0.3));
+                sy += (136 - sy) * (1.0 - Math.Exp(-dt / 0.3));
+            }
+        }
+        else
+        {
+            sCurClip = "drag";
+            double targetSx = sMouseStageX + sGrabOffX, targetSy = sMouseStageY + sGrabOffY;
+            sx += (targetSx - sx) * 0.35; sy += (targetSy - sy) * 0.35;
+            sx = Math.Max(40, Math.Min(stage.Width - 40, sx));
+            sy = Math.Max(58, Math.Min(stage.Height - 32, sy));
+            sSwingVel += ((-sSwing * 34.0) - 4.6 * sSwingVel + (targetSx - sx) * 0.05) * dt;
+            sSwing += sSwingVel * dt;
+            sLift300 += (42.0 - sLift300) * (1.0 - Math.Exp(-dt / 0.14));
+        }
+        sClipClock += dt * app.animSpeedScale * (sCurClip == "drag" ? 0.65 : 1.0);
+        curAct = sCurClip;
+        actClock = sClipClock;
+        curDir8 = 0;
     }
 
     private void StepFollowSim(double dt, double zoom)
@@ -1606,7 +1794,33 @@ internal class SettingsForm : Form
         {
             float fw = (float)(300 * zoom), fh = (float)(300 * zoom);
             float fx = (float)(groundX - 150 * zoom), fy = (float)(groundY - 240 * zoom);
-            g.DrawImage(bmp, new RectangleF(fx, fy, fw, fh));
+            if (ActionFx.IsProcedural(clipDraw))
+            {
+                double ph = (actClock * def.Speed) / Math.Max(0.01, def.Duration);
+                if (clipDraw == "drag" && (mode == 3 || mode == 0)) ph = (actClock / Math.Max(0.01, def.Duration));
+                GraphicsState pgs = g.Save();
+                g.TranslateTransform(fx, fy);
+                ActionFx.DrawProcedural(g, clipDraw, bmp, (int)Math.Round(300 * zoom), ph, previewClock,
+                    mode == 3 ? sSwing : (0.22 * Math.Sin(previewClock * 3.2)), mode == 3 ? (float)sLift300 : 34f, 1f,
+                    false, app.coat);
+                g.Restore(pgs);
+            }
+            else
+            {
+                g.DrawImage(bmp, new RectangleF(fx, fy, fw, fh));
+                if (app.dragEnabled && app.dragHintCursor && (mode == 3 || mode == 1))
+                {
+                    // Subtle hint ring in drag mode when not lifted
+                    if (mode == 3 && !sDragging && sLift300 < 5)
+                    {
+                        using (Pen hp = new Pen(Color.FromArgb(150, 235, 175, 44), 2f)) { hp.DashStyle = DashStyle.Dash; g.DrawEllipse(hp, (float)(groundX - 30 * zoom), (float)(groundY - 126 * zoom), (float)(60 * zoom), (float)(44 * zoom)); }
+                    }
+                }
+            }
+        }
+        if (mode == 3 && (sDragging || sAutoDrag))
+        {
+            ActionFx.DrawBubble(g, "喵呜~ 轻点拎我呀", (float)groundX, (float)Math.Max(4, groundY - 176 * zoom), UiStyle.Accent);
         }
 
         if (mode == 1)
@@ -1677,6 +1891,8 @@ internal class SettingsForm : Form
             SetSliderAndLabel("sitToLie", (int)Math.Round(app.sitToLieSec * 10), "秒", 10);
             SetSliderAndLabel("trickSec", (int)app.randomTrickSec, "秒", 1);
             SetSliderAndLabel("yarnTempo", (int)Math.Round(app.yarnTempoScale * 100), "×", 100);
+            SetSliderAndLabel("dragSwingScale", (int)Math.Round(app.dragSwingScale * 100), "×", 100);
+            SetSliderAndLabel("dragHoldSec", (int)Math.Round(app.dragHoldSec * 10), "s", 10);
 
             sliders["dotSize"].SetValueSilent((int)Math.Round(app.dotSizeRatio * 100));
             valLabels["dotSize"].Text = "基准比例 " + app.dotSizeRatio.ToString("0.00");
@@ -1691,6 +1907,9 @@ internal class SettingsForm : Form
             checks["trickMeow"].Checked = app.trickMeowEnabled;
             checks["sleepEnabled"].Checked = app.sleepEnabled;
             checks["circleEnabled"].Checked = app.circleEnabled;
+            checks["dragEnabled"].Checked = app.dragEnabled;
+            checks["dragHintCursor"].Checked = app.dragHintCursor;
+            cbDragRelease.SelectedIndex = Math.Max(0, Math.Min(2, app.dragReleaseMode));
             cbLeftMode.SelectedIndex = Math.Max(0, Math.Min(3, app.leftClickMode));
 
             RefreshControlsLight();

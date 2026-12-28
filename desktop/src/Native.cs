@@ -64,6 +64,10 @@ internal static class Native
     public const uint WM_LBUTTONUP = 0x0202;
     public const uint WM_RBUTTONDOWN = 0x0204;
     public const uint WM_MBUTTONDOWN = 0x0207;
+    public const int IDC_HAND = 32649;
+    public const int IDC_SIZEALL = 32646;
+    [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr hInstance, int lpCursorName);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     public const uint WM_HOTKEY = 0x0312;
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
