@@ -86,6 +86,30 @@
       "ndirs": 4,
       "loop": true,
       "duration": 3.2
+    },
+    "tailWag": {
+      "count": 20,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.4
+    },
+    "bellyRub": {
+      "count": 20,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.8
+    },
+    "roll": {
+      "count": 20,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.6
+    },
+    "eat": {
+      "count": 20,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.8
     }
   }
 }
