@@ -1216,7 +1216,7 @@ internal class SettingsForm : Form
         p.Controls.Add(card1);
 
         string[,] items = {
-            { "roll", "在地上打滚", "翻肚露肚皮来回滚、蹬爪甩尾" },
+            { "roll", "在地上打滚", "仰躺来回翻滚、四爪蹬踢" },
             { "bellyRub", "翻肚皮摸肚肚", "四脚朝天踩奶、眯眼打呼噜" },
             { "tailWag", "坐着甩尾巴", "坐姿翘尾左右轻摆、开心眯眼" },
             { "eat", "低头干饭", "四爪站定，把嘴伸进碗里吃粮" }
@@ -1257,7 +1257,7 @@ internal class SettingsForm : Form
         AddSliderRow(card2, "trickAmp", "新动作速度倍率", "调节打滚、摸肚肚、甩尾巴、干饭的播放快慢（1.0× 原速）",
             40, 200, "×", 100, delegate(double v) { app.trickAmpScale = v; }, 118);
 
-        MakeLabel(p, "提示：随机卖萌间隔在「动作自定义」调；干饭默认不随机，点上方按钮即可开饭。",
+        MakeLabel(p, "提示：随机卖萌间隔在「动作习惯」调；干饭默认不随机，点上方按钮即可开饭。",
             UiStyle.FSmall, UiStyle.Muted, 22, 488, 604, 26, ContentAlignment.MiddleLeft);
     }
 

@@ -2243,7 +2243,7 @@ internal class PetAppContext : ApplicationContext
             win.Invoke(new Action(delegate { CallFakeMouse(Native.WM_LBUTTONUP, hx + 240, hy + 100); testHoldDragButton = false; }));
             Thread.Sleep(600);
             win.Invoke(new Action(delegate { stayPutOk = stayPutActive && !dragging; }));
-            win.Invoke(new Action(delegate { Native.SetCursorPos((int)(posX + 900), (int)posY); }));
+            win.Invoke(new Action(delegate { Rectangle waFar = Screen.PrimaryScreen.WorkingArea; int farX = (int)(posX > waFar.Left + waFar.Width * 0.5 ? waFar.Left + 40 : waFar.Right - 40); Native.SetCursorPos(farX, (int)posY); }));
             Thread.Sleep(350);
             win.Invoke(new Action(delegate { stayPutExitOk = !stayPutActive; }));
 
