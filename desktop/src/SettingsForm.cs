@@ -1158,10 +1158,10 @@ internal class SettingsForm : Form
         p.Controls.Add(card1);
 
         string[,] items = {
-            { "roll", "在地上打滚", "左右摇摆翻身冒爱心" },
-            { "bellyRub", "躺下摸肚肚", "翻肚皮露肉垫踩奶" },
-            { "tailWag", "坐着甩尾巴", "尾巴摇摆带弧线" },
-            { "eat", "低头干饭", "猫爪碗里干饭香" }
+            { "roll", "在地上打滚", "翻肚露肚皮来回滚、蹬爪甩尾" },
+            { "bellyRub", "翻肚皮摸肚肚", "四脚朝天踩奶、眯眼打呼噜" },
+            { "tailWag", "坐着甩尾巴", "坐姿翘尾左右轻摆、开心眯眼" },
+            { "eat", "低头干饭", "四爪站定，把嘴伸进碗里吃粮" }
         };
         for (int i = 0; i < 4; i++)
         {
@@ -1189,14 +1189,14 @@ internal class SettingsForm : Form
         }
 
         ModernCard card2 = new ModernCard();
-        card2.Title = "加入空闲随机卖萌池与动作幅度";
+        card2.Title = "加入空闲随机卖萌池与播放速度";
         card2.SetBounds(0, 262, 648, 210);
         p.Controls.Add(card2);
         AddHalfToggle(card2, "trickRoll", "随机打滚", 22, 46);
         AddHalfToggle(card2, "trickTail", "随机甩尾巴", 326, 46);
         AddHalfToggle(card2, "trickBelly", "随机摸肚肚", 22, 82);
         AddHalfToggle(card2, "trickEat", "随机干饭（默认关）", 326, 82);
-        AddSliderRow(card2, "trickAmp", "新动作幅度倍率", "调节打滚摆幅、甩尾速度和摸肚肚的小肉垫频率",
+        AddSliderRow(card2, "trickAmp", "新动作速度倍率", "调节打滚、摸肚肚、甩尾巴、干饭的播放快慢（1.0× 原速）",
             40, 200, "×", 100, delegate(double v) { app.trickAmpScale = v; }, 118);
 
         MakeLabel(p, "提示：随机卖萌间隔在「动作自定义」调；干饭默认不随机，点上方按钮即可开饭。",
@@ -1269,7 +1269,7 @@ internal class SettingsForm : Form
         p.Controls.Add(card1);
 
         AddToggleRow(card1, "dragEnabled", "开启按住猫头拖拽移动", "鼠标移到小猫头上按住左键即可拎起拖拽，轻轻点一下头会喵一声回应", 48, true);
-        AddToggleRow(card1, "dragHintCursor", "悬停猫头显示手型光标与提示圈", "移上猫头变成手型并亮出金色虚线小圈，抓取过程不穿透到底下图标", 104, true);
+        AddToggleRow(card1, "dragHintCursor", "悬停猫头显示手型光标", "鼠标移到小猫头上变成手型提示可拎起（不再显示虚线圆圈）", 104, true);
 
         MakeLabel(card1, "松手后行为", UiStyle.FBody, UiStyle.InkSoft, 22, 164, 260, 30, ContentAlignment.MiddleLeft);
         cbDragRelease = new ModernDropdown();
@@ -1689,6 +1689,7 @@ internal class SettingsForm : Form
             if (playing)
             {
                 double adv = (curAct == "walk" || curAct == "run") ? 1.0 : app.animSpeedScale;
+                if (ActionFx.IsNewTrick(curAct)) adv *= app.trickAmpScale;
                 actClock += dt * rateMul * adv;
                 double scaledT = actClock * def.Speed;
                 if (!def.Loop && scaledT >= def.Duration)
@@ -2055,14 +2056,6 @@ internal class SettingsForm : Form
             else
             {
                 g.DrawImage(bmp, new RectangleF(fx, fy, fw, fh));
-                if (app.dragEnabled && app.dragHintCursor && (mode == 3 || mode == 1))
-                {
-                    // Subtle hint ring in drag mode when not lifted
-                    if (mode == 3 && !sDragging && sLift300 < 5)
-                    {
-                        using (Pen hp = new Pen(Color.FromArgb(150, 235, 175, 44), 2f)) { hp.DashStyle = DashStyle.Dash; g.DrawEllipse(hp, (float)(groundX - 30 * zoom), (float)(groundY - 126 * zoom), (float)(60 * zoom), (float)(44 * zoom)); }
-                    }
-                }
             }
         }
         if (mode == 3 && (sDragging || sAutoDrag))
@@ -2106,7 +2099,7 @@ internal class SettingsForm : Form
         string clipDraw = GetStageBioClipForPhase(ph);
         ClipDef def = Clips.All[clipDraw];
         Bitmap[] arr = LoadPreviewFrames(clipDraw, 2);
-        double localT = actClock * def.Speed;
+        double localT = actClock * def.Speed * (ActionFx.IsNewTrick(clipDraw) ? app.trickAmpScale : 1.0);
         double normPhase = (localT % def.Duration) / Math.Max(0.01, def.Duration);
         int idx = (int)(normPhase * def.Count);
         if (idx < 0) idx = 0; if (idx >= def.Count) idx = def.Count - 1;
