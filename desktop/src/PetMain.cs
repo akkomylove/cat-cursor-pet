@@ -65,6 +65,7 @@ internal class PetAppContext : ApplicationContext
     internal bool bioSimTime = false;
     internal double bioSimHour = 8.17;
     internal bool petHudEnabled = true;
+    internal int petUiStyle = 1; // 0 = classic game style, 1 = Apple style
     internal double petHunger = 78, petEnergy = 84, petMood = 86, petXp = 0;
     private long petLastUtcTicks = 0;
     private string bioPhase = "day", bioPhaseLabel = "活力白天", bioNextEvent = "";
@@ -378,6 +379,7 @@ internal class PetAppContext : ApplicationContext
                             case "bioSimTime": if (isB) bioSimTime = bv; break;
                             case "bioSimHour": if (isD) bioSimHour = Clamp(dv, 0, 24); break;
                             case "petHud": if (isB) petHudEnabled = bv; break;
+            case "petUiStyle": if (isI && iv >= 0 && iv <= 1) petUiStyle = iv; break;
                             case "petHunger": if (isD) petHunger = Clamp(dv, 0, 100); break;
                             case "petEnergy": if (isD) petEnergy = Clamp(dv, 0, 100); break;
                             case "petMood": if (isD) petMood = Clamp(dv, 0, 100); break;
@@ -443,6 +445,7 @@ internal class PetAppContext : ApplicationContext
             sb.Append("bioSimTime=").Append(bioSimTime).Append('\n');
             sb.Append("bioSimHour=").Append(InvD(bioSimHour)).Append('\n');
             sb.Append("petHud=").Append(petHudEnabled).Append('\n');
+            sb.Append("petUiStyle=").Append(petUiStyle).Append('\n');
             sb.Append("petHunger=").Append(InvD(petHunger)).Append('\n');
             sb.Append("petEnergy=").Append(InvD(petEnergy)).Append('\n');
             sb.Append("petMood=").Append(InvD(petMood)).Append('\n');
@@ -479,7 +482,7 @@ internal class PetAppContext : ApplicationContext
         animSpeedScale = 1.0; idleToSitSec = 6.5; sitToLieSec = 9.0; sleepEnabled = true;
         randomTrickEnabled = true; randomTrickSec = 26.0; trickStretchEnabled = true; trickMeowEnabled = true;
         trickRollEnabled = true; trickBellyEnabled = true; trickTailEnabled = true; trickEatEnabled = false; trickAmpScale = 1.0;
-        bioEnabled = true; bioPreset = 0; bioWakeHour = 7; bioSleepHour = 23; bioSimTime = false; bioSimHour = 8.17; petHudEnabled = true;
+        bioEnabled = true; bioPreset = 0; bioWakeHour = 7; bioSleepHour = 23; bioSimTime = false; bioSimHour = 8.17; petHudEnabled = true; petUiStyle = 1;
         petHunger = 78; petEnergy = 84; petMood = 86; petXp = 0; petLastUtcTicks = DateTime.UtcNow.Ticks;
         clickPawEnabled = true; leftClickMode = 0; circleEnabled = true; yarnTempoScale = 1.0;
         dotColorHex = "#FFFFFF"; dotSizeRatio = 0.16;
@@ -1971,11 +1974,16 @@ internal class PetAppContext : ApplicationContext
             }));
             Thread.Sleep(1400);
             bool nightOk = false;
+            win.Invoke(new Action(delegate { petHudEnabled = true; petUiStyle = 1; }));
+            Thread.Sleep(250);
             win.Invoke(new Action(delegate
             {
                 nightOk = bioEffectiveSleep && (curClip == "sleep" || curClip == "lieDown");
                 canvas.Save(Path.Combine(dir, "bio_night_sleep.png"), ImageFormat.Png);
             }));
+            win.Invoke(new Action(delegate { petUiStyle = 0; }));
+            Thread.Sleep(250);
+            win.Invoke(new Action(delegate { canvas.Save(Path.Combine(dir, "bio_night_sleep_classic.png"), ImageFormat.Png); }));
 
             // 4. Simulated lunch meal auto trigger
             win.Invoke(new Action(delegate
@@ -1985,21 +1993,26 @@ internal class PetAppContext : ApplicationContext
             }));
             Thread.Sleep(700);
             bool autoMealOk = false;
+            win.Invoke(new Action(delegate { petHudEnabled = true; petUiStyle = 1; }));
+            Thread.Sleep(250);
             win.Invoke(new Action(delegate
             {
                 autoMealOk = bioHoldInPlace || curClip == "eat";
                 canvas.Save(Path.Combine(dir, "bio_sim_lunch.png"), ImageFormat.Png);
             }));
+            win.Invoke(new Action(delegate { petUiStyle = 0; }));
+            Thread.Sleep(250);
+            win.Invoke(new Action(delegate { canvas.Save(Path.Combine(dir, "bio_sim_lunch_classic.png"), ImageFormat.Png); }));
 
             // 5. Persistence round-trip and restore user settings
             bool persistOk = false;
             win.Invoke(new Action(delegate
             {
-                bioWakeHour = 9; bioSleepHour = 25; bioPreset = 2; petHudEnabled = true;
+                bioWakeHour = 9; bioSleepHour = 25; bioPreset = 2; petHudEnabled = true; petUiStyle = 0;
                 SaveSettings();
-                bioWakeHour = 7; bioSleepHour = 23;
+                bioWakeHour = 7; bioSleepHour = 23; petUiStyle = 1;
                 LoadSettings();
-                persistOk = (bioWakeHour == 9 && bioSleepHour == 25 && bioPreset == 2 && petHudEnabled);
+                persistOk = (bioWakeHour == 9 && bioSleepHour == 25 && bioPreset == 2 && petHudEnabled && petUiStyle == 0);
                 bioSimTime = false;
                 if (origSettings != null) File.WriteAllBytes(settingsFile, origSettings);
                 LoadSettings();
@@ -2272,21 +2285,25 @@ internal class PetAppContext : ApplicationContext
             byte[] origSettings = File.Exists(settingsFile) ? File.ReadAllBytes(settingsFile) : null;
             Thread.Sleep(1500);
             string[,] steps = {
-                { "0", "0", "walk", "tab1_speed.png", "" },
-                { "1", "1", "", "tab2_look.png", "" },
-                { "2", "2", "", "tab3_actions_yarn.png", "" },
-                { "3", "0", "bellyRub", "tab4_fun_actions.png", "" },
-                { "4", "2", "", "tab5_yarn.png", "" },
-                { "5", "3", "", "tab6_drag.png", "" },
-                { "6", "4", "", "tab7_bio_night.png", "23.5" },
-                { "6", "4", "", "tab7_bio_meal.png", "12.5" }
+                { "0", "0", "walk", "tab1_speed.png", "", "1" },
+                { "1", "1", "", "tab2_look.png", "", "1" },
+                { "2", "2", "", "tab3_actions_yarn.png", "", "1" },
+                { "3", "0", "bellyRub", "tab4_fun_actions.png", "", "1" },
+                { "4", "2", "", "tab5_yarn.png", "", "1" },
+                { "5", "3", "", "tab6_drag.png", "", "1" },
+                { "6", "4", "", "tab7_bio_night.png", "23.5", "1" },
+                { "6", "4", "", "tab7_bio_meal.png", "12.5", "1" },
+                { "6", "4", "", "tab7_bio_classic_meal.png", "12.5", "0" },
+                { "6", "4", "", "tab7_bio_classic_night.png", "23.5", "0" }
             };
             for (int i = 0; i < steps.GetLength(0); i++)
             {
                 int ti = int.Parse(steps[i, 0]), mm = int.Parse(steps[i, 1]);
                 string clip = steps[i, 2], fn = steps[i, 3], simH = steps[i, 4];
+                string uiSt = steps[i, 5];
                 win.Invoke(new Action(delegate
                 {
+                    petUiStyle = int.Parse(uiSt);
                     if (simH != "")
                     {
                         bioSimTime = true;
@@ -2492,7 +2509,7 @@ internal class PetAppContext : ApplicationContext
                 float sc = (float)(winPx / 300.0);
                 GraphicsState bgs = g.Save();
                 g.ScaleTransform(sc, sc);
-                ActionFx.DrawBubble(g, bubbleText, 150f, 22f, Color.FromArgb(235, 175, 44));
+                ActionFx.DrawBubble(g, bubbleText, 150f, 22f, Color.FromArgb(235, 175, 44), petUiStyle == 1);
                 g.Restore(bgs);
             }
             if (petHudEnabled)
@@ -2501,7 +2518,7 @@ internal class PetAppContext : ApplicationContext
                 GraphicsState hgs = g.Save();
                 g.ScaleTransform(sc2, sc2);
                 string stTxt = BioPet.ShortStatus(bioEffectiveSleep ? "sleep" : bioPhase, curClip, petHunger, petEnergy, petMood);
-                BioPet.DrawHudBadge(g, 150f, 271f, GetPetLevel(), petHunger, petEnergy, stTxt, Color.FromArgb(235, 175, 44));
+                BioPet.DrawHudBadge(g, 150f, 271f, GetPetLevel(), petHunger, petEnergy, stTxt, Color.FromArgb(235, 175, 44), petUiStyle);
                 g.Restore(hgs);
             }
         }

@@ -30,16 +30,16 @@ internal static class ActionFx
         return Path.Combine(framesDir, coat, "idle_0_0.png");
     }
 
-    internal static void DrawBubble(Graphics g, string text, float cx, float cy, Color color)
+    internal static void DrawBubble(Graphics g, string text, float cx, float cy, Color color, bool apple = false)
     {
         double alpha01 = color.A / 255.0;
         if (string.IsNullOrEmpty(text) || alpha01 <= 0.01) return;
         float a = (float)Math.Max(0, Math.Min(1, alpha01));
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (Font f = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold, GraphicsUnit.Point))
+        using (Font f = new Font("Microsoft YaHei UI", apple ? 9.5f : 10.5f, apple ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Point))
         {
             Size sz = TextRenderer.MeasureText(text, f, new Size(600, 100), TextFormatFlags.NoPadding);
-            float w = sz.Width + 28, h = sz.Height + 14;
+            float w = sz.Width + (apple ? 22f : 28f), h = sz.Height + (apple ? 10f : 14f);
             float x = cx - w * 0.5f, y = cy - h * 0.5f;
             using (GraphicsPath bp = new GraphicsPath())
             {
@@ -51,10 +51,10 @@ internal static class ActionFx
                 bp.CloseFigure();
                 bp.AddPolygon(new PointF[] { new PointF(cx - 8, y + h - 1), new PointF(cx + 8, y + h - 1), new PointF(cx + 2, y + h + 11) });
                 int ba = (int)(235 * a);
-                using (SolidBrush bb = new SolidBrush(Color.FromArgb(ba, 255, 255, 255))) g.FillPath(bb, bp);
-                using (Pen bpPen = new Pen(Color.FromArgb((int)(220 * a), 240, 198, 152), 1.6f)) g.DrawPath(bpPen, bp);
+                using (SolidBrush bb = new SolidBrush(apple ? Color.FromArgb((int)(238 * a), 255, 255, 255) : Color.FromArgb(ba, 255, 255, 255))) g.FillPath(bb, bp);
+                using (Pen bpPen = new Pen(apple ? Color.FromArgb((int)(30 * a), 0, 0, 0) : Color.FromArgb((int)(220 * a), 240, 198, 152), apple ? 1f : 1.6f)) g.DrawPath(bpPen, bp);
                 TextRenderer.DrawText(g, text, f, new Rectangle((int)x, (int)y, (int)w, (int)h),
-                    Color.FromArgb((int)(255 * a), color.R, color.G, color.B), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    apple ? Color.FromArgb((int)(255 * a), 29, 29, 31) : Color.FromArgb((int)(255 * a), color.R, color.G, color.B), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             }
         }
     }
