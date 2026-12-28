@@ -1,0 +1,22 @@
+# =========================
+# Build artifacts & local runtime data
+# =========================
+_dev/
+desktop/CatCursorPet.exe
+desktop/Uninstall.exe
+desktop/settings.txt
+desktop/cursors/
+desktop/debug.log
+desktop/*.png
+installer_src/payload.zip
+CatCursor_Setup.exe
+CatCursor_Setup.zip
+
+# Verbatim local web reference copy (not part of the open-source project)
+cat-cursor.html
+
+# IDE / OS
+.vs/
+.vscode/
+Thumbs.db
+.DS_Store

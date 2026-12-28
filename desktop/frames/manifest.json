@@ -1,0 +1,91 @@
+{
+  "canvas": 300,
+  "anchorX": 150,
+  "anchorY": 240,
+  "scale": 1.45,
+  "coats": [
+    "black",
+    "orange",
+    "white"
+  ],
+  "clips": {
+    "idle": {
+      "count": 16,
+      "ndirs": 8,
+      "loop": true,
+      "duration": 4
+    },
+    "walk": {
+      "count": 20,
+      "ndirs": 8,
+      "loop": true,
+      "duration": 0.72
+    },
+    "run": {
+      "count": 14,
+      "ndirs": 8,
+      "loop": true,
+      "duration": 0.44
+    },
+    "pawLeft": {
+      "count": 14,
+      "ndirs": 8,
+      "loop": false,
+      "duration": 0.42
+    },
+    "pawRight": {
+      "count": 14,
+      "ndirs": 8,
+      "loop": false,
+      "duration": 0.42
+    },
+    "pawBoth": {
+      "count": 16,
+      "ndirs": 8,
+      "loop": false,
+      "duration": 0.52
+    },
+    "sit": {
+      "count": 16,
+      "ndirs": 4,
+      "loop": true,
+      "duration": 4
+    },
+    "lieDown": {
+      "count": 16,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.1
+    },
+    "sleep": {
+      "count": 16,
+      "ndirs": 4,
+      "loop": true,
+      "duration": 3.6
+    },
+    "wake": {
+      "count": 16,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.8
+    },
+    "stretch": {
+      "count": 16,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.8
+    },
+    "meow": {
+      "count": 16,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 1.1
+    },
+    "loading": {
+      "count": 16,
+      "ndirs": 4,
+      "loop": true,
+      "duration": 3.2
+    }
+  }
+}

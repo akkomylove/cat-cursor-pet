@@ -1,0 +1,1748 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Windows.Forms;
+
+internal static class UiStyle
+{
+    public static readonly Color WindowBg = Color.FromArgb(245, 246, 248);
+    public static readonly Color CardBg = Color.White;
+    public static readonly Color TonalBg = Color.FromArgb(242, 243, 246);
+    public static readonly Color TonalHover = Color.FromArgb(232, 234, 239);
+    public static readonly Color TrackBg = Color.FromArgb(233, 235, 240);
+    public static readonly Color Line = Color.FromArgb(230, 232, 237);
+    public static readonly Color SoftLine = Color.FromArgb(241, 242, 245);
+
+    public static readonly Color Accent = Color.FromArgb(235, 175, 44);
+    public static readonly Color AccentSoft = Color.FromArgb(251, 240, 212);
+    public static readonly Color AccentText = Color.FromArgb(174, 118, 14);
+
+    public static readonly Color Ink = Color.FromArgb(26, 27, 32);
+    public static readonly Color InkSoft = Color.FromArgb(52, 55, 63);
+    public static readonly Color Muted = Color.FromArgb(116, 120, 130);
+    public static readonly Color DarkBtn = Color.FromArgb(29, 31, 36);
+
+    public static readonly Font FTitle = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold);
+    public static readonly Font FSub = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular);
+    public static readonly Font FSmall = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular);
+    public static readonly Font FH = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+    public static readonly Font FBody = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular);
+    public static readonly Font FVal = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+
+    public static GraphicsPath RoundPath(Rectangle r, int radius)
+    {
+        GraphicsPath gp = new GraphicsPath();
+        int d = radius * 2;
+        if (d > r.Width) d = r.Width;
+        if (d > r.Height) d = r.Height;
+        if (d <= 0) { gp.AddRectangle(r); return gp; }
+        gp.AddArc(r.Left, r.Top, d, d, 180, 90);
+        gp.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+        gp.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        gp.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+        gp.CloseFigure();
+        return gp;
+    }
+}
+
+internal class ModernCard : Panel
+{
+    public string Title = "";
+    public bool ShowTitle { get { return !string.IsNullOrEmpty(Title); } }
+    public ModernCard()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.White;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Color outer = Parent != null ? Parent.BackColor : UiStyle.WindowBg;
+        using (SolidBrush ob = new SolidBrush(outer)) e.Graphics.FillRectangle(ob, ClientRectangle);
+        Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
+        using (GraphicsPath gp = UiStyle.RoundPath(r, 14))
+        {
+            using (SolidBrush b = new SolidBrush(Color.White)) e.Graphics.FillPath(b, gp);
+            using (Pen p = new Pen(UiStyle.Line, 1f)) e.Graphics.DrawPath(p, gp);
+        }
+        if (!string.IsNullOrEmpty(Title))
+            TextRenderer.DrawText(e.Graphics, Title, UiStyle.FH, new Rectangle(22, 14, Width - 44, 28), UiStyle.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        base.OnPaint(e);
+    }
+}
+
+internal class PillBadge : Control
+{
+    public PillBadge()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        Text = "实时同步桌面";
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Color parentBg = Parent != null ? Parent.BackColor : UiStyle.WindowBg;
+        using (SolidBrush b = new SolidBrush(parentBg)) e.Graphics.FillRectangle(b, ClientRectangle);
+        using (GraphicsPath gp = UiStyle.RoundPath(new Rectangle(0, 0, Width - 1, Height - 1), Height / 2))
+        using (SolidBrush bg = new SolidBrush(Color.FromArgb(229, 246, 235))) e.Graphics.FillPath(bg, gp);
+        using (SolidBrush dot = new SolidBrush(Color.FromArgb(46, 160, 90)))
+            e.Graphics.FillEllipse(dot, 13, (Height - 8) / 2, 8, 8);
+        TextRenderer.DrawText(e.Graphics, Text, UiStyle.FSmall, new Rectangle(26, 0, Width - 30, Height), Color.FromArgb(32, 122, 68),
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+    }
+}
+
+internal class ToggleSwitch : Control
+{
+    private bool on = false;
+    public event EventHandler CheckedChanged;
+    public bool Checked
+    {
+        get { return on; }
+        set { if (on != value) { on = value; Invalidate(); if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty); } }
+    }
+    public ToggleSwitch()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
+        Size = new Size(40, 22);
+        Cursor = Cursors.Hand;
+        TabStop = true;
+    }
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left) Checked = !Checked;
+        base.OnMouseClick(e);
+    }
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { Checked = !Checked; e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Color parentBg = Parent != null ? Parent.BackColor : Color.White;
+        using (SolidBrush bg = new SolidBrush(parentBg)) e.Graphics.FillRectangle(bg, ClientRectangle);
+        using (GraphicsPath gp = UiStyle.RoundPath(new Rectangle(0, 0, 40, 22), 11))
+        using (SolidBrush track = new SolidBrush(on ? UiStyle.Accent : Color.FromArgb(212, 216, 224))) e.Graphics.FillPath(track, gp);
+        using (SolidBrush sh = new SolidBrush(Color.FromArgb(34, 0, 0, 0)))
+            e.Graphics.FillEllipse(sh, on ? 20 : 3, 4, 16, 16);
+        using (SolidBrush thumb = new SolidBrush(Color.White))
+            e.Graphics.FillEllipse(thumb, on ? 19 : 2, 3, 16, 16);
+    }
+}
+
+internal class SegmentButtonItem { }
+
+internal class SegmentedControl : Control
+{
+    private string[] items;
+    private int sel = 0;
+    private int hoverIdx = -1;
+    public event EventHandler SelectedIndexChanged;
+    public string[] Items { get { return items; } set { items = value; Invalidate(); } }
+    public int SelectedIndex
+    {
+        get { return sel; }
+        set
+        {
+            int v = value;
+            if (items != null && items.Length > 0) v = Math.Max(0, Math.Min(items.Length - 1, v));
+            if (sel != v) { sel = v; Invalidate(); if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty); }
+            else Invalidate();
+        }
+    }
+
+    public SegmentedControl(string[] labels)
+    {
+        items = labels;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Cursor = Cursors.Hand;
+        Font = UiStyle.FBody;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        int idx = GetIndexAt(e.X);
+        if (hoverIdx != idx) { hoverIdx = idx; Invalidate(); }
+        base.OnMouseMove(e);
+    }
+    protected override void OnMouseLeave(EventArgs e) { hoverIdx = -1; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        int idx = GetIndexAt(e.X);
+        if (idx >= 0) SelectedIndex = idx;
+        base.OnMouseDown(e);
+    }
+
+    private int GetIndexAt(int x)
+    {
+        if (items == null || items.Length == 0) return -1;
+        int n = items.Length;
+        int segW = (Width - 8) / n;
+        int i = (x - 4) / Math.Max(1, segW);
+        if (i < 0 || i >= n) return -1;
+        return i;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Color parentBg = Parent != null ? Parent.BackColor : UiStyle.WindowBg;
+        using (SolidBrush pb = new SolidBrush(parentBg)) e.Graphics.FillRectangle(pb, ClientRectangle);
+        Rectangle track = new Rectangle(0, 0, Width - 1, Height - 1);
+        using (GraphicsPath tp = UiStyle.RoundPath(track, 11))
+        using (SolidBrush tb = new SolidBrush(UiStyle.TrackBg)) e.Graphics.FillPath(tb, tp);
+        if (items == null || items.Length == 0) return;
+        int n = items.Length;
+        int innerW = Width - 8;
+        int segW = innerW / n;
+        for (int i = 0; i < n; i++)
+        {
+            Rectangle r = new Rectangle(4 + i * segW, 4, segW, Height - 8);
+            if (i == sel)
+            {
+                using (GraphicsPath sp = UiStyle.RoundPath(new Rectangle(r.Left, r.Top + 1, r.Width - 1, r.Height - 1), 8))
+                using (SolidBrush sh = new SolidBrush(Color.FromArgb(24, 20, 20, 30))) e.Graphics.FillPath(sh, sp);
+                using (GraphicsPath wp = UiStyle.RoundPath(new Rectangle(r.Left, r.Top, r.Width - 1, r.Height - 1), 8))
+                using (SolidBrush wb = new SolidBrush(Color.White)) e.Graphics.FillPath(wb, wp);
+            }
+            else if (i == hoverIdx)
+            {
+                using (GraphicsPath hp = UiStyle.RoundPath(new Rectangle(r.Left, r.Top, r.Width - 1, r.Height - 1), 8))
+                using (SolidBrush hb = new SolidBrush(Color.FromArgb(160, 216, 219, 226))) e.Graphics.FillPath(hb, hp);
+            }
+            using (Font f = new Font("Microsoft YaHei UI", Font.Size == 0 ? 8.5f : (Font.Size >= 9f ? 9f : 8.5f), i == sel ? FontStyle.Bold : FontStyle.Regular))
+                TextRenderer.DrawText(e.Graphics, items[i], f, new Rectangle(r.Left, r.Top, r.Width - 1, r.Height - 1),
+                    i == sel ? UiStyle.Ink : UiStyle.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+}
+
+internal class RoundButton : Button
+{
+    private bool active = false;
+    private bool primary = false;
+    private bool hover = false;
+    private Color backCustom = UiStyle.TonalBg;
+    private bool pillShape = false;
+    public bool PillShape
+    {
+        get { return pillShape; }
+        set { pillShape = value; UpdateRegion(); Invalidate(); }
+    }
+    public bool ActiveStyle
+    {
+        get { return active; }
+        set { active = value; Invalidate(); }
+    }
+    public bool PrimaryStyle
+    {
+        get { return primary; }
+        set { primary = value; Invalidate(); }
+    }
+    public Color CustomBack
+    {
+        get { return backCustom; }
+        set { backCustom = value; Invalidate(); }
+    }
+
+    public RoundButton()
+    {
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        Font = UiStyle.FBody;
+        ForeColor = UiStyle.Ink;
+        BackColor = UiStyle.TonalBg;
+        Cursor = Cursors.Hand;
+        TabStop = false;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    private int Radius { get { return pillShape ? Height / 2 : 9; } }
+
+    private void UpdateRegion()
+    {
+        try
+        {
+            if (Width > 0 && Height > 0)
+                using (GraphicsPath gp = UiStyle.RoundPath(new Rectangle(0, 0, Width, Height), Radius))
+                    Region = new Region(gp);
+        }
+        catch { }
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnResize(EventArgs e) { base.OnResize(e); UpdateRegion(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        e.Graphics.Clear(Parent != null ? Parent.BackColor : UiStyle.WindowBg);
+        Color bg = active ? UiStyle.Accent : (primary ? UiStyle.DarkBtn : (hover ? UiStyle.TonalHover : backCustom));
+        using (Brush br = new SolidBrush(bg))
+        using (GraphicsPath gp = UiStyle.RoundPath(new Rectangle(0, 0, Width, Height), Radius))
+            e.Graphics.FillPath(br, gp);
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, primary ? Color.White : UiStyle.Ink,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+}
+
+internal class NiceSlider : Control
+{
+    private int min = 0, max = 100, val = 50;
+    public event EventHandler ValueChanged;
+
+    public int Minimum
+    {
+        get { return min; }
+        set { min = value; if (val < min) val = min; if (max < min) max = min; Invalidate(); }
+    }
+    public int Maximum
+    {
+        get { return max; }
+        set { max = value; if (max < min) max = min; if (val > max) val = max; Invalidate(); }
+    }
+    public int Value
+    {
+        get { return val; }
+        set { SetVal(value, true); }
+    }
+    public void SetValueSilent(int v) { SetVal(v, false); }
+
+    private void SetVal(int v, bool fire)
+    {
+        if (v < min) v = min;
+        if (v > max) v = max;
+        if (val != v)
+        {
+            val = v;
+            Invalidate();
+            if (fire && ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+        }
+    }
+
+    public NiceSlider()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        Height = 26;
+        Cursor = Cursors.Hand;
+        TabStop = true;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e) { Focus(); UpdateFromX(e.X); base.OnMouseDown(e); }
+    protected override void OnMouseMove(MouseEventArgs e) { if ((e.Button & MouseButtons.Left) != 0) UpdateFromX(e.X); base.OnMouseMove(e); }
+    private void UpdateFromX(int x)
+    {
+        int usable = Math.Max(1, Width - 22);
+        double ratio = (double)(x - 11) / usable;
+        if (ratio < 0) ratio = 0; if (ratio > 1) ratio = 1;
+        Value = min + (int)Math.Round(ratio * (max - min));
+    }
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        int step = Math.Max(1, (max - min) / 40);
+        if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) { Value = val - step; e.Handled = true; }
+        else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) { Value = val + step; e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Color parentBg = Parent != null ? Parent.BackColor : Color.White;
+        using (SolidBrush bg = new SolidBrush(parentBg)) e.Graphics.FillRectangle(bg, ClientRectangle);
+        int yMid = Height / 2;
+        Rectangle track = new Rectangle(11, yMid - 2, Math.Max(4, Width - 22), 5);
+        using (Brush tb = new SolidBrush(Color.FromArgb(229, 231, 236)))
+            e.Graphics.FillPath(tb, UiStyle.RoundPath(track, 3));
+        double ratio = max > min ? (double)(val - min) / (max - min) : 0;
+        int thumbX = 11 + (int)Math.Round(ratio * Math.Max(1, Width - 22));
+        if (thumbX > 14)
+        {
+            Rectangle fill = new Rectangle(11, yMid - 2, thumbX - 11, 5);
+            using (Brush fb = new SolidBrush(UiStyle.Accent))
+                e.Graphics.FillPath(fb, UiStyle.RoundPath(fill, 3));
+        }
+        using (SolidBrush sh = new SolidBrush(Color.FromArgb(32, 0, 0, 0)))
+            e.Graphics.FillEllipse(sh, thumbX - 8, yMid - 7, 18, 18);
+        using (SolidBrush wb = new SolidBrush(Color.White))
+        using (Pen wp = new Pen(UiStyle.Accent, 2.2f))
+        {
+            e.Graphics.FillEllipse(wb, thumbX - 9, yMid - 9, 18, 18);
+            e.Graphics.DrawEllipse(wp, thumbX - 9, yMid - 9, 18, 18);
+        }
+    }
+}
+
+internal class ModernDropdown : Control
+{
+    public readonly List<string> Items = new List<string>();
+    private int sel = 0;
+    private bool hover = false;
+    public event EventHandler SelectedIndexChanged;
+    public int SelectedIndex
+    {
+        get { return sel; }
+        set { int v = Math.Max(0, Math.Min(Math.Max(0, Items.Count - 1), value)); if (sel != v) { sel = v; Invalidate(); if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty); } }
+    }
+    public ModernDropdown()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        Cursor = Cursors.Hand;
+        Height = 32;
+    }
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseClick(MouseEventArgs e) { OpenPopup(); base.OnMouseClick(e); }
+
+    private void OpenPopup()
+    {
+        if (Items.Count == 0) return;
+        Form popup = new Form();
+        popup.FormBorderStyle = FormBorderStyle.None;
+        popup.StartPosition = FormStartPosition.Manual;
+        popup.ShowInTaskbar = false;
+        popup.TopMost = true;
+        popup.BackColor = Color.White;
+        int itemH = 36;
+        int ph = Items.Count * itemH + 12;
+        Point screenPt = PointToScreen(new Point(0, Height + 6));
+        if (screenPt.Y + ph > Screen.FromControl(this).WorkingArea.Bottom)
+            screenPt = PointToScreen(new Point(0, -ph - 6));
+        popup.Bounds = new Rectangle(screenPt, new Size(Width, ph));
+        popup.Padding = new Padding(6);
+        ListBox lb = new ListBox();
+        lb.Dock = DockStyle.Fill;
+        lb.BorderStyle = BorderStyle.None;
+        lb.ItemHeight = itemH;
+        lb.Font = UiStyle.FBody;
+        lb.BackColor = Color.White;
+        lb.DrawMode = DrawMode.OwnerDrawFixed;
+        foreach (string s in Items) lb.Items.Add(s);
+        lb.SelectedIndex = sel;
+        lb.DrawItem += delegate(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= Items.Count) return;
+            bool isSel = (e.State & DrawItemState.Selected) != 0;
+            using (SolidBrush b = new SolidBrush(isSel ? UiStyle.AccentSoft : Color.White)) e.Graphics.FillRectangle(b, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, Items[e.Index], UiStyle.FBody, new Rectangle(e.Bounds.X + 10, e.Bounds.Y, e.Bounds.Width - 20, e.Bounds.Height),
+                UiStyle.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+        };
+        lb.Click += delegate { int v = lb.SelectedIndex; popup.Close(); if (v >= 0) SelectedIndex = v; };
+        popup.Deactivate += delegate { popup.Close(); };
+        popup.Controls.Add(lb);
+        popup.Show();
+        lb.Focus();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Color parentBg = Parent != null ? Parent.BackColor : Color.White;
+        using (SolidBrush bg = new SolidBrush(parentBg)) e.Graphics.FillRectangle(bg, ClientRectangle);
+        using (GraphicsPath gp = UiStyle.RoundPath(new Rectangle(0, 0, Width, Height), 9))
+        using (SolidBrush bb = new SolidBrush(hover ? UiStyle.TonalHover : UiStyle.TonalBg)) e.Graphics.FillPath(bb, gp);
+        string txt = (sel >= 0 && sel < Items.Count) ? Items[sel] : "";
+        TextRenderer.DrawText(e.Graphics, txt, UiStyle.FBody, new Rectangle(12, 0, Width - 40, Height), UiStyle.Ink,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        using (Pen p = new Pen(UiStyle.Muted, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            int cx = Width - 20, cy = Height / 2 - 1;
+            e.Graphics.DrawLines(p, new Point[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) });
+        }
+    }
+}
+
+internal class SkinCard : Panel
+{
+    private string nameText, descText;
+    private Image thumbImg;
+    public string CoatKey;
+    public event EventHandler CardClick;
+    private bool selected = false;
+    public bool Selected
+    {
+        get { return selected; }
+        set { selected = value; Invalidate(); }
+    }
+
+    public SkinCard(string key, string name, string desc, Image thumb)
+    {
+        CoatKey = key;
+        nameText = name; descText = desc;
+        thumbImg = thumb;
+        Height = 78; Width = 194;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        BackColor = Color.White;
+        Cursor = Cursors.Hand;
+        Click += delegate { if (CardClick != null) CardClick(this, EventArgs.Empty); };
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        Color outer = Parent != null ? Parent.BackColor : Color.White;
+        using (SolidBrush ob = new SolidBrush(outer)) e.Graphics.FillRectangle(ob, ClientRectangle);
+        Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
+        using (GraphicsPath gp = UiStyle.RoundPath(r, 11))
+        {
+            Color bgc = selected ? UiStyle.AccentSoft : UiStyle.WindowBg;
+            using (SolidBrush b = new SolidBrush(bgc)) e.Graphics.FillPath(b, gp);
+            using (Pen p = new Pen(selected ? UiStyle.Accent : UiStyle.Line, selected ? 2f : 1f)) e.Graphics.DrawPath(p, gp);
+            if (thumbImg != null) e.Graphics.DrawImage(thumbImg, new Rectangle(8, 9, 58, 58));
+        }
+        TextRenderer.DrawText(e.Graphics, nameText, UiStyle.FH, new Rectangle(76, 14, 110, 28), UiStyle.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(e.Graphics, descText, UiStyle.FSmall, new Rectangle(76, 42, 110, 24), UiStyle.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+}
+
+internal class StageBox : Panel
+{
+    public Action<Graphics, Rectangle> PaintStage;
+    public StageBox()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.White;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        using (Brush b = new SolidBrush(Color.FromArgb(238, 239, 242)))
+            e.Graphics.FillPath(b, UiStyle.RoundPath(new Rectangle(0, 0, Width, Height), 14));
+        if (PaintStage != null) PaintStage(e.Graphics, ClientRectangle);
+    }
+}
+
+internal class SettingsForm : Form
+{
+    private readonly PetAppContext app;
+    private SegmentedControl navSeg, modeSeg;
+    private Panel[] pages;
+    private bool syncing = false;
+
+    // Preview state
+    private int mode = 0;
+    private string curAct = "idle";
+    private int curDir8 = 1;
+    private double actClock = 0;
+    private bool playing = true;
+    private double rateMul = 1.0;
+    private double previewClock = 0;
+    private DateTime lastPrevTick = DateTime.Now;
+    private Timer pTimer;
+    private int lastShownIdx = -1, lastShownCount = -1;
+    private readonly Dictionary<string, Bitmap[]> pCache = new Dictionary<string, Bitmap[]>();
+    private string pCacheCoat = "";
+    private Bitmap[] yarnImgs = null;
+
+    // Sim state (stage coordinates)
+    private double sx = 154, sy = 104, svx = 0, svy = 0, sh = 0;
+    private double sWalkStart = 0, sWalkOff = 0, sRunHold = 0, sIdleClock = 0, sClock = 0, sGaitHz = 1.0;
+    private string sCurClip = "idle";
+    private double sClipClock = 0;
+    private PointF lastMouseInStage = new PointF(-1, -1);
+    private DateTime mouseLeaveTime = DateTime.MinValue;
+
+    // Local yarn sim state for preview mode 2
+    private double ybHomeX = 184, ybHomeY = 172, ybOffX = 0, ybOffY = 0, ybVx = 0, ybVy = 0, ybH = 0, ybVz = 0, ybRoll = 0;
+    private double ybPlayTimer = 0, ybNextSwat = 1.2, ybClock = 0;
+    private bool ybKickPending = false; private double ybKickTimer = 0, ybKickStr = 1;
+    private int ybIdx = 0, ybAlt = 0;
+    private readonly PointF[] ybTail = new PointF[14];
+    private readonly Random yRng = new Random(42);
+
+    private StageBox stage;
+    private Label lblFrameInfo, lblModeHint;
+    private NiceSlider frameSlider;
+    private RoundButton btnPlayPause;
+    private readonly List<RoundButton> actButtons = new List<RoundButton>();
+    private readonly List<KeyValuePair<string, RoundButton>> compassButtons = new List<KeyValuePair<string, RoundButton>>();
+    private readonly List<KeyValuePair<double, RoundButton>> speedPills = new List<KeyValuePair<double, RoundButton>>();
+    private readonly Dictionary<string, NiceSlider> sliders = new Dictionary<string, NiceSlider>();
+    private readonly Dictionary<string, Label> valLabels = new Dictionary<string, Label>();
+    private readonly Dictionary<string, ToggleSwitch> checks = new Dictionary<string, ToggleSwitch>();
+    private ModernDropdown cbLeftMode;
+    private SkinCard[] skinCards;
+    private Button[] colorSwatches;
+    private readonly Color[] swatchColors = {
+        Color.FromArgb(255,255,255), Color.FromArgb(235,175,44), Color.FromArgb(244,154,193),
+        Color.FromArgb(92,203,154), Color.FromArgb(90,169,230), Color.FromArgb(43,43,46)
+    };
+
+    public SettingsForm(PetAppContext app)
+    {
+        this.app = app;
+        AutoScaleMode = AutoScaleMode.None;
+        Text = "Cat Cursor 设置中心";
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        ClientSize = new Size(1040, 818);
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = UiStyle.WindowBg;
+        Font = UiStyle.FBody;
+
+        BuildHeader();
+        BuildPages();
+        BuildPreviewPanel();
+        BuildBottomBar();
+
+        SyncFromApp();
+        DisableAutoSizeLabels(this);
+
+        pTimer = new Timer();
+        pTimer.Interval = 33;
+        pTimer.Tick += OnPreviewTick;
+        lastPrevTick = DateTime.Now;
+        pTimer.Start();
+
+        Activated += delegate { if (!syncing) RefreshControlsLight(); };
+    }
+
+    private static void DisableAutoSizeLabels(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            Label l = c as Label;
+            if (l != null) { l.AutoSize = false; l.AutoEllipsis = false; l.UseCompatibleTextRendering = false; }
+            if (c.HasChildren) DisableAutoSizeLabels(c);
+        }
+    }
+
+    private Label MakeLabel(Control parent, string text, Font font, Color color, int x, int y, int w, int h, ContentAlignment align)
+    {
+        Label l = new Label();
+        l.Text = text; l.Font = font; l.ForeColor = color;
+        l.AutoSize = false; l.BackColor = Color.Transparent;
+        l.TextAlign = align;
+        l.SetBounds(x, y, w, h);
+        parent.Controls.Add(l);
+        return l;
+    }
+
+    private Panel MakeDivider(Control parent, int x, int y, int w)
+    {
+        Panel p = new Panel();
+        p.BackColor = UiStyle.SoftLine;
+        p.SetBounds(x, y, w, 1);
+        parent.Controls.Add(p);
+        return p;
+    }
+
+    private ToggleSwitch AddToggleRow(Control parent, string key, string text, string hint, int y, bool applyOn)
+    {
+        MakeLabel(parent, text, UiStyle.FH, UiStyle.Ink, 22, y, 490, 28, ContentAlignment.MiddleLeft);
+        ToggleSwitch t = new ToggleSwitch();
+        t.SetBounds(586, y + 3, 40, 22);
+        t.CheckedChanged += delegate { if (!syncing) { applyToggle(key, t.Checked, applyOn); } };
+        parent.Controls.Add(t);
+        checks[key] = t;
+        if (!string.IsNullOrEmpty(hint))
+            MakeLabel(parent, hint, UiStyle.FSmall, UiStyle.Muted, 22, y + 29, 550, 20, ContentAlignment.MiddleLeft);
+        return t;
+    }
+
+    private delegate void ToggleApply(bool value);
+
+    private void applyToggle(string key, bool val, bool fallbackApply)
+    {
+        if (key == "awayEnabled") { app.awayEnabled = val; if (!val) app.awayMode = false; }
+        else if (key == "dotEnabled") app.SetDotCursorEnabled(val);
+        else if (key == "catVisible") app.SetCatVisibleState(val);
+        else if (key == "autoStart") app.SetAutoStartState(val);
+        else if (key == "clickPaw") app.clickPawEnabled = val;
+        else if (key == "randomTrick") app.randomTrickEnabled = val;
+        else if (key == "trickStretch") app.trickStretchEnabled = val;
+        else if (key == "trickMeow") app.trickMeowEnabled = val;
+        else if (key == "sleepEnabled") app.sleepEnabled = val;
+        else if (key == "circleEnabled") app.circleEnabled = val;
+        AfterAnyChange();
+        if (key == "dotEnabled" || key == "catVisible") RefreshControlsLight();
+    }
+
+    private void BuildHeader()
+    {
+        PictureBox catIcon = new PictureBox();
+        catIcon.SetBounds(26, 20, 38, 38);
+        catIcon.SizeMode = PictureBoxSizeMode.Zoom;
+        catIcon.BackColor = UiStyle.WindowBg;
+        catIcon.Image = MakeCatThumb("white", 76);
+        Controls.Add(catIcon);
+
+        MakeLabel(this, "Cat Cursor 设置中心", UiStyle.FTitle, UiStyle.Ink, 76, 15, 420, 34, ContentAlignment.MiddleLeft);
+        MakeLabel(this, "外观、速度、动作与互动偏好 · 所有修改实时应用到桌面并自动保存", UiStyle.FSub, UiStyle.Muted, 77, 50, 640, 24, ContentAlignment.MiddleLeft);
+
+        PillBadge badge = new PillBadge();
+        badge.SetBounds(844, 26, 172, 32);
+        Controls.Add(badge);
+
+        navSeg = new SegmentedControl(new string[] { "速度手感", "外观与光标", "动作自定义", "毛线球玩法" });
+        navSeg.Font = UiStyle.FH;
+        navSeg.SetBounds(24, 88, 992, 42);
+        navSeg.SelectedIndexChanged += delegate { SetPageIndex(navSeg.SelectedIndex); };
+        Controls.Add(navSeg);
+    }
+
+    private void BuildBottomBar()
+    {
+        MakeDivider(this, 24, 762, 992);
+        MakeLabel(this, "调好后直接关闭窗口即可；参数已自动保存到本地配置。", UiStyle.FSub, UiStyle.Muted, 26, 778, 680, 26, ContentAlignment.MiddleLeft);
+
+        RoundButton btnReset = new RoundButton();
+        btnReset.Text = "恢复全部默认"; btnReset.SetBounds(780, 770, 134, 38);
+        btnReset.Click += delegate
+        {
+            if (MessageBox.Show(this, "确定要把速度、大小、动作、光标等全部参数恢复成出厂默认值吗？", "恢复默认设置",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
+                app.ResetAllToDefaults();
+                SyncFromApp();
+            }
+        };
+        Controls.Add(btnReset);
+
+        RoundButton btnOk = new RoundButton();
+        btnOk.Text = "完成"; btnOk.PrimaryStyle = true;
+        btnOk.SetBounds(926, 770, 90, 38);
+        btnOk.Font = UiStyle.FH;
+        btnOk.Click += delegate { Close(); };
+        Controls.Add(btnOk);
+        AcceptButton = btnOk;
+    }
+
+    private void BuildPages()
+    {
+        Panel host = new Panel();
+        host.BackColor = UiStyle.WindowBg;
+        host.SetBounds(24, 140, 648, 608);
+        Controls.Add(host);
+
+        pages = new Panel[4];
+        for (int i = 0; i < 4; i++)
+        {
+            pages[i] = new Panel();
+            pages[i].BackColor = UiStyle.WindowBg;
+            pages[i].SetBounds(0, 0, 648, 608);
+            pages[i].Visible = (i == 0);
+            host.Controls.Add(pages[i]);
+        }
+
+        BuildSpeedPage(pages[0]);
+        BuildLookPage(pages[1]);
+        BuildActionPage(pages[2]);
+        BuildYarnPage(pages[3]);
+    }
+
+    private void SetPageIndex(int idx)
+    {
+        if (pages == null) return;
+        for (int i = 0; i < pages.Length; i++) pages[i].Visible = (i == idx);
+        if (navSeg != null && navSeg.SelectedIndex != idx) navSeg.SelectedIndex = idx;
+    }
+
+    private NiceSlider AddSliderRow(Control parent, string key, string title, string hint,
+        int min, int max, string unitText, double scaleDiv, Action<double> apply, int y, int x = 22, int rowW = 604)
+    {
+        MakeLabel(parent, title, UiStyle.FBody, UiStyle.InkSoft, x, y, rowW - 168, 26, ContentAlignment.MiddleLeft);
+        Label v = MakeLabel(parent, "", UiStyle.FVal, UiStyle.AccentText, x + rowW - 156, y, 156, 26, ContentAlignment.MiddleRight);
+        valLabels[key] = v;
+        MakeLabel(parent, hint, UiStyle.FSmall, UiStyle.Muted, x, y + 25, rowW, 20, ContentAlignment.MiddleLeft);
+
+        NiceSlider s = new NiceSlider();
+        s.Minimum = min; s.Maximum = max;
+        s.SetBounds(x, y + 46, rowW, 26);
+        sliders[key] = s;
+        parent.Controls.Add(s);
+
+        s.ValueChanged += delegate
+        {
+            double dv = s.Value / scaleDiv;
+            v.Text = FormatVal(dv, unitText);
+            if (!syncing) { apply(dv); AfterAnyChange(); }
+        };
+        return s;
+    }
+
+    private string FormatVal(double v, string unit)
+    {
+        string n = unit == "s" || unit == "px" || unit == "px/s" || unit == "秒" ? v.ToString("0.#") : v.ToString("0.00");
+        return n + " " + unit;
+    }
+
+    private void AfterAnyChange()
+    {
+        app.SaveSettings();
+        app.RefreshMenuChecks();
+    }
+
+    private void BuildSpeedPage(Panel p)
+    {
+        ModernCard cardA = new ModernCard();
+        cardA.Title = "移动手感与预设";
+        cardA.SetBounds(0, 0, 648, 378);
+        p.Controls.Add(cardA);
+
+        string[] names = { "慢速优雅", "默认手感", "疾风灵敏" };
+        double[,] vals = { { 560, 0.75, 1.7 }, { 1100, 1.0, 1.0 }, { 1750, 1.35, 0.75 } };
+        for (int i = 0; i < 3; i++)
+        {
+            RoundButton b = new RoundButton();
+            b.Text = names[i]; b.Font = UiStyle.FSmall;
+            b.SetBounds(348 + i * 92, 13, 84, 28);
+            int k = i;
+            b.Click += delegate
+            {
+                app.maxSpeedBase = vals[k, 0]; app.followGainScale = vals[k, 1]; app.smoothTauScale = vals[k, 2];
+                AfterAnyChange(); RefreshPresetSlidersUI();
+            };
+            cardA.Controls.Add(b);
+        }
+
+        AddSliderRow(cardA, "maxSpeed", "最大速度", "追赶鼠标的最高速度上限：调低更从容，调高更敏捷",
+            200, 2400, "px/s", 1, delegate(double v) { app.maxSpeedBase = v; }, 52);
+        AddSliderRow(cardA, "gainScale", "跟手灵敏度", "反应快慢：数值越大越紧贴鼠标，越小越松弛",
+            30, 250, "×", 100, delegate(double v) { app.followGainScale = v; }, 132);
+        AddSliderRow(cardA, "smoothTau", "起步刹车柔和度", "加减速惯性：越大越顺滑不急冲，越小越干脆",
+            50, 300, "×", 100, delegate(double v) { app.smoothTauScale = v; }, 212);
+        AddSliderRow(cardA, "runSpeed", "奔跑触发速度", "移动速度超过此值时，从走路切换为奔跑姿态",
+            250, 1200, "px/s", 1, delegate(double v) { app.runTriggerSpeed = v; }, 292);
+
+        ModernCard cardB = new ModernCard();
+        cardB.Title = "打字躲避";
+        cardB.SetBounds(0, 390, 648, 218);
+        p.Controls.Add(cardB);
+
+        AddToggleRow(cardB, "awayEnabled", "打字时躲到一边玩", "敲键盘时自动躲去屏幕底角玩，点鼠标或停打后回来", 50, true);
+        AddSliderRow(cardB, "awaySpeed", "打字躲避速度", "跑向屏幕底角的速度",
+            150, 900, "px/s", 1, delegate(double v) { app.awaySpeedBase = v; }, 110, 22, 290);
+        AddSliderRow(cardB, "awayReturnSec", "停打返回等待", "停打后自动跑回身边",
+            10, 80, "s", 10, delegate(double v) { app.awayReturnSec = v; }, 110, 336, 290);
+    }
+
+    private void RefreshPresetSlidersUI()
+    {
+        SetSliderAndLabel("maxSpeed", (int)app.maxSpeedBase, "px/s", 1);
+        SetSliderAndLabel("gainScale", (int)Math.Round(app.followGainScale * 100), "×", 100);
+        SetSliderAndLabel("smoothTau", (int)Math.Round(app.smoothTauScale * 100), "×", 100);
+    }
+
+    private void BuildLookPage(Panel p)
+    {
+        ModernCard card1 = new ModernCard();
+        card1.Title = "猫咪皮肤与大小";
+        card1.SetBounds(0, 0, 648, 266);
+        p.Controls.Add(card1);
+
+        string[] keys = { "white", "black", "orange" };
+        string[] names = { "白猫", "黑猫", "橘猫" };
+        string[] descs = { "经典纯白", "酷黑圆润", "元气暖橘" };
+        skinCards = new SkinCard[3];
+        for (int i = 0; i < 3; i++)
+        {
+            SkinCard c = new SkinCard(keys[i], names[i], descs[i], MakeCatThumb(keys[i], 120));
+            c.SetBounds(22 + i * 205, 50, 194, 78);
+            string kk = keys[i];
+            c.CardClick += delegate { app.SetCoat(kk); pCacheCoat = ""; AfterAnyChange(); RefreshControlsLight(); };
+            card1.Controls.Add(c);
+            skinCards[i] = c;
+        }
+
+        AddSliderRow(card1, "petSize", "小猫大小", "自由拖动滑块精细调节显示尺寸",
+            200, 520, "px", 1, delegate(double v) { app.SetPetCanvasPx((int)v); }, 136);
+
+        string[] plabels = { "迷你 300px", "推荐 380px", "原版 460px" };
+        int[] pvals = { 300, 380, 460 };
+        for (int i = 0; i < 3; i++)
+        {
+            RoundButton b = new RoundButton();
+            b.Text = plabels[i]; b.Font = UiStyle.FSmall;
+            b.SetBounds(22 + i * 132, 218, 120, 30);
+            int pv = pvals[i];
+            b.Click += delegate { app.SetPetCanvasPx(pv); SetSliderAndLabel("petSize", pv, "px", 1); AfterAnyChange(); };
+            card1.Controls.Add(b);
+        }
+        MakeLabel(card1, "200–520px 无级调节", UiStyle.FSmall, UiStyle.Muted, 424, 220, 202, 26, ContentAlignment.MiddleRight);
+
+        ModernCard card2 = new ModernCard();
+        card2.Title = "小圆点光标";
+        card2.SetBounds(0, 278, 648, 190);
+        p.Controls.Add(card2);
+
+        MakeLabel(card2, "启用小圆点光标（替换默认箭头）", UiStyle.FH, UiStyle.Ink, 22, 46, 500, 28, ContentAlignment.MiddleLeft);
+        ToggleSwitch tDot = new ToggleSwitch();
+        tDot.SetBounds(586, 49, 40, 22);
+        tDot.CheckedChanged += delegate { if (!syncing) applyToggle("dotEnabled", tDot.Checked, true); };
+        card2.Controls.Add(tDot);
+        checks["dotEnabled"] = tDot;
+
+        MakeLabel(card2, "圆点颜色", UiStyle.FBody, UiStyle.InkSoft, 22, 80, 98, 30, ContentAlignment.MiddleLeft);
+        colorSwatches = new Button[swatchColors.Length];
+        for (int i = 0; i < swatchColors.Length; i++)
+        {
+            Button b = new Button();
+            b.FlatStyle = FlatStyle.Flat;
+            b.BackColor = swatchColors[i];
+            b.TabStop = false;
+            b.SetBounds(128 + i * 40, 81, 28, 28);
+            Color cc = swatchColors[i];
+            b.Click += delegate { app.dotColorHex = ColorTranslator.ToHtml(cc).ToUpperInvariant(); app.ApplyDotStyleToCursor(); AfterAnyChange(); RefreshControlsLight(); };
+            card2.Controls.Add(b);
+            colorSwatches[i] = b;
+        }
+        RoundButton bCustomColor = new RoundButton();
+        bCustomColor.Text = "自定义…"; bCustomColor.Font = UiStyle.FSmall;
+        bCustomColor.SetBounds(374, 79, 104, 32);
+        bCustomColor.Click += delegate
+        {
+            using (ColorDialog cd = new ColorDialog())
+            {
+                try { cd.Color = ColorTranslator.FromHtml(app.dotColorHex); } catch { }
+                if (cd.ShowDialog(this) == DialogResult.OK)
+                {
+                    app.dotColorHex = ColorTranslator.ToHtml(cd.Color).ToUpperInvariant();
+                    app.ApplyDotStyleToCursor(); AfterAnyChange(); RefreshControlsLight();
+                }
+            }
+        };
+        card2.Controls.Add(bCustomColor);
+
+        MakeLabel(card2, "圆点大小", UiStyle.FBody, UiStyle.InkSoft, 22, 116, 120, 26, ContentAlignment.MiddleLeft);
+        Label vds = MakeLabel(card2, "", UiStyle.FVal, UiStyle.AccentText, 420, 116, 206, 26, ContentAlignment.MiddleRight);
+        valLabels["dotSize"] = vds;
+        NiceSlider sds = new NiceSlider();
+        sds.Minimum = 10; sds.Maximum = 28;
+        sds.SetBounds(22, 144, 604, 26);
+        sds.ValueChanged += delegate
+        {
+            double r = sds.Value / 100.0;
+            vds.Text = "基准比例 " + r.ToString("0.00");
+            if (!syncing) { app.dotSizeRatio = r; app.ApplyDotStyleToCursor(); AfterAnyChange(); }
+        };
+        card2.Controls.Add(sds);
+        sliders["dotSize"] = sds;
+
+        ModernCard card3 = new ModernCard();
+        card3.Title = "桌面与系统";
+        card3.SetBounds(0, 480, 648, 128);
+        p.Controls.Add(card3);
+
+        MakeLabel(card3, "显示桌面小猫（Ctrl+Alt+C）", UiStyle.FBody, UiStyle.InkSoft, 22, 46, 480, 26, ContentAlignment.MiddleLeft);
+        ToggleSwitch tVis = new ToggleSwitch();
+        tVis.SetBounds(586, 49, 40, 22);
+        tVis.CheckedChanged += delegate { if (!syncing) applyToggle("catVisible", tVis.Checked, true); };
+        card3.Controls.Add(tVis);
+        checks["catVisible"] = tVis;
+        MakeDivider(card3, 22, 78, 604);
+        MakeLabel(card3, "开机自动启动", UiStyle.FBody, UiStyle.InkSoft, 22, 86, 480, 26, ContentAlignment.MiddleLeft);
+        ToggleSwitch tAuto = new ToggleSwitch();
+        tAuto.SetBounds(586, 89, 40, 22);
+        tAuto.CheckedChanged += delegate { if (!syncing) applyToggle("autoStart", tAuto.Checked, false); };
+        card3.Controls.Add(tAuto);
+        checks["autoStart"] = tAuto;
+    }
+
+    private void BuildActionPage(Panel p)
+    {
+        ModernCard card1 = new ModernCard();
+        card1.Title = "动作节奏与待机习惯";
+        card1.SetBounds(0, 0, 648, 350);
+        p.Controls.Add(card1);
+
+        AddSliderRow(card1, "animSpeed", "动作播放速度倍率", "控制拍爪、喵叫、呼吸快慢（走路跑步步频随速度变化）",
+            50, 200, "×", 100, delegate(double v) { app.animSpeedScale = v; }, 50);
+        AddSliderRow(card1, "idleToSit", "待机后坐下等待", "鼠标长时间不动时过渡到坐下的等待秒数",
+            20, 200, "秒", 10, delegate(double v) { app.idleToSitSec = v; }, 122);
+        AddSliderRow(card1, "sitToLie", "坐下后躺下等待", "坐下后多久躺下放松（开启打瞌睡后接着睡）",
+            30, 300, "秒", 10, delegate(double v) { app.sitToLieSec = v; }, 194);
+        AddSliderRow(card1, "trickSec", "随机卖萌间隔", "空闲时偶尔伸懒腰或喵一声的时间间隔",
+            10, 90, "秒", 1, delegate(double v) { app.randomTrickSec = v; }, 266);
+
+        ModernCard card2 = new ModernCard();
+        card2.Title = "点击互动与随机小动作";
+        card2.SetBounds(0, 362, 648, 246);
+        p.Controls.Add(card2);
+
+        AddToggleRow(card2, "clickPaw", "鼠标点击时拍爪", "", 46, true);
+
+        MakeLabel(card2, "左键点击动作", UiStyle.FBody, UiStyle.InkSoft, 22, 84, 260, 30, ContentAlignment.MiddleLeft);
+        cbLeftMode = new ModernDropdown();
+        cbLeftMode.Items.AddRange(new string[] { "左右爪交替（默认）", "固定拍左爪", "固定拍右爪", "双爪一起拍" });
+        cbLeftMode.SetBounds(396, 82, 230, 32);
+        cbLeftMode.SelectedIndexChanged += delegate
+        {
+            if (!syncing && cbLeftMode.SelectedIndex >= 0) { app.leftClickMode = cbLeftMode.SelectedIndex; AfterAnyChange(); }
+        };
+        card2.Controls.Add(cbLeftMode);
+
+        MakeDivider(card2, 22, 124, 604);
+
+        AddHalfToggle(card2, "randomTrick", "空闲随机卖萌", 22, 134);
+        AddHalfToggle(card2, "sleepEnabled", "允许打瞌睡", 326, 134);
+        AddHalfToggle(card2, "trickStretch", "允许伸懒腰", 22, 170);
+        AddHalfToggle(card2, "trickMeow", "允许喵叫", 326, 170);
+
+        MakeLabel(card2, "右侧预览舞台点击动作胶囊即可试看，倍率改动立即变速。", UiStyle.FSmall, UiStyle.Muted, 22, 204, 604, 24, ContentAlignment.MiddleLeft);
+    }
+
+    private void AddHalfToggle(Control parent, string key, string text, int x, int y)
+    {
+        MakeLabel(parent, text, UiStyle.FBody, UiStyle.InkSoft, x, y, 210, 28, ContentAlignment.MiddleLeft);
+        ToggleSwitch t = new ToggleSwitch();
+        int swX = (x < 100) ? 250 : 586;
+        t.SetBounds(swX, y + 3, 40, 22);
+        t.CheckedChanged += delegate { if (!syncing) applyToggle(key, t.Checked, false); };
+        parent.Controls.Add(t);
+        checks[key] = t;
+    }
+
+    private void BuildYarnPage(Panel p)
+    {
+        ModernCard card1 = new ModernCard();
+        card1.Title = "快捷键与拍球节奏";
+        card1.SetBounds(0, 0, 648, 244);
+        p.Controls.Add(card1);
+
+        AddToggleRow(card1, "circleEnabled", "启用 Ctrl+Shift+左键 放毛线球", "放球后再按一次可换位置，点毛线球本身收回", 48, true);
+        AddSliderRow(card1, "yarnTempo", "拍球间隔倍率", "小于 1 拍得更勤快，大于 1 更悠闲",
+            50, 200, "×", 100, delegate(double v) { app.yarnTempoScale = v; }, 104);
+
+        RoundButton bSummon = new RoundButton();
+        bSummon.Text = "在猫身边放毛线球"; bSummon.CustomBack = UiStyle.AccentSoft;
+        bSummon.SetBounds(22, 190, 294, 36); bSummon.Font = UiStyle.FH;
+        bSummon.Click += delegate
+        {
+            double gx = app.GetCatScreenGroundX(), gy = app.GetCatScreenGroundY();
+            app.EnterYarnModePublic(gx + 60, gy + 15);
+        };
+        card1.Controls.Add(bSummon);
+
+        RoundButton bRecall = new RoundButton();
+        bRecall.Text = "收回毛线球恢复跟随";
+        bRecall.SetBounds(330, 190, 296, 36); bRecall.Font = UiStyle.FH;
+        bRecall.Click += delegate { app.ExitYarnModePublic(true); };
+        card1.Controls.Add(bRecall);
+
+        ModernCard card2 = new ModernCard();
+        card2.Title = "玩法与兼容说明";
+        card2.SetBounds(0, 258, 648, 350);
+        p.Controls.Add(card2);
+
+        string[,] rows = {
+            { "指哪停哪", "在想让它待的位置按住 Ctrl+Shift 点一下左键，小猫自己走过去坐下玩。" },
+            { "点毛线球收回，点猫身不误触", "左键点毛线球，小猫喵一声后恢复跟手；点猫身直接穿透，鼠标完全自由用。" },
+            { "多屏与混合缩放已适配", "支持 150% + 100% 等多显示器不同缩放比例，快捷键落点与点击位置精准。" },
+            { "管理员窗口权限说明", "管理员权限的软件会限制鼠标钩子，右键以管理员身份运行本程序即可兼容。" }
+        };
+        for (int i = 0; i < 4; i++)
+        {
+            int y = 48 + i * 74;
+            MakeLabel(card2, rows[i, 0], UiStyle.FH, UiStyle.InkSoft, 22, y, 604, 26, ContentAlignment.MiddleLeft);
+            MakeLabel(card2, rows[i, 1], UiStyle.FSub, UiStyle.Muted, 22, y + 27, 604, 24, ContentAlignment.MiddleLeft);
+            if (i < 3) MakeDivider(card2, 22, y + 60, 604);
+        }
+    }
+
+    private Image MakeCatThumb(string coatKey, int size)
+    {
+        string fp = Path.Combine(app.framesDir, coatKey, "idle_2_0.png");
+        if (File.Exists(fp))
+        {
+            using (Image src = Image.FromFile(fp))
+            {
+                Bitmap bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.Transparent);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(src, new Rectangle(0, 0, size, size), new Rectangle(22, 36, 256, 256), GraphicsUnit.Pixel);
+                }
+                return bmp;
+            }
+        }
+        return new Bitmap(size, size);
+    }
+
+    // ---------------- Right Preview Panel ----------------
+
+    private void BuildPreviewPanel()
+    {
+        ModernCard card = new ModernCard();
+        card.SetBounds(684, 140, 332, 608);
+        Controls.Add(card);
+
+        modeSeg = new SegmentedControl(new string[] { "动作预览", "跟手模拟", "玩球预览" });
+        modeSeg.Font = UiStyle.FBody;
+        modeSeg.SetBounds(12, 14, 308, 34);
+        modeSeg.SelectedIndexChanged += delegate { if (!syncing) ApplyModeSwitch(modeSeg.SelectedIndex); };
+        card.Controls.Add(modeSeg);
+
+        stage = new StageBox();
+        stage.SetBounds(12, 58, 308, 228);
+        stage.PaintStage = RenderStage;
+        stage.MouseMove += delegate(object s, MouseEventArgs e) { lastMouseInStage = new PointF(e.X, e.Y); mouseLeaveTime = DateTime.Now; };
+        stage.MouseLeave += delegate { mouseLeaveTime = DateTime.MinValue; };
+        card.Controls.Add(stage);
+
+        lblModeHint = MakeLabel(card, "", UiStyle.FSmall, UiStyle.Muted, 14, 292, 304, 22, ContentAlignment.MiddleLeft);
+        MakeLabel(card, "动作试看", UiStyle.FSmall, UiStyle.InkSoft, 14, 320, 110, 26, ContentAlignment.MiddleLeft);
+
+        RoundButton bDesktopAct = new RoundButton();
+        bDesktopAct.Text = "让桌面小猫也来一下";
+        bDesktopAct.CustomBack = UiStyle.AccentSoft;
+        bDesktopAct.SetBounds(128, 318, 192, 28);
+        bDesktopAct.Font = UiStyle.FSmall;
+        bDesktopAct.Click += delegate
+        {
+            if (mode == 2) app.SummonYarnNowPublic();
+            else app.RequestDesktopClipPublic(curAct);
+        };
+        card.Controls.Add(bDesktopAct);
+
+        FlowLayoutPanel flow = new FlowLayoutPanel();
+        flow.SetBounds(12, 350, 308, 126);
+        flow.WrapContents = true;
+        flow.FlowDirection = FlowDirection.LeftToRight;
+        flow.Padding = new Padding(0);
+        flow.Margin = new Padding(0);
+        card.Controls.Add(flow);
+
+        string[,] acts = {
+            { "idle", "待机" }, { "walk", "走路" }, { "run", "跑步" }, { "sit", "坐下" },
+            { "lieDown", "躺下" }, { "sleep", "睡觉" }, { "wake", "醒来" },
+            { "stretch", "伸懒腰" }, { "meow", "喵叫" }, { "pawLeft", "左爪" }, { "pawRight", "右爪" },
+            { "pawBoth", "双爪" }, { "loading", "加载" }
+        };
+        for (int i = 0; i < acts.GetLength(0); i++)
+        {
+            RoundButton b = new RoundButton();
+            b.Text = acts[i, 1];
+            b.Size = new Size(72, 27);
+            b.Margin = new Padding(0, 0, 5, 5);
+            b.Font = UiStyle.FSmall;
+            string clipKey = acts[i, 0];
+            b.Click += delegate { SelectActionPreview(clipKey); };
+            flow.Controls.Add(b);
+            actButtons.Add(b);
+        }
+
+        string[,] arrowGrid = {
+            { "↖", "↑", "↗" },
+            { "←", "", "→" },
+            { "↙", "↓", "↘" }
+        };
+        int[,] dirGrid = { { 5, 4, 3 }, { 6, -1, 2 }, { 7, 0, 1 } };
+        for (int r = 0; r < 3; r++)
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                int d = dirGrid[r, c];
+                if (d < 0)
+                {
+                    MakeLabel(card, "向", UiStyle.FSmall, UiStyle.Muted, 14 + c * 30, 488 + r * 28, 28, 27, ContentAlignment.MiddleCenter);
+                }
+                else
+                {
+                    RoundButton b = new RoundButton();
+                    b.Text = arrowGrid[r, c];
+                    b.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+                    b.SetBounds(14 + c * 30, 488 + r * 28, 28, 27);
+                    int dd = d;
+                    b.Click += delegate { curDir8 = dd; if (mode != 0) SetPreviewMode(0); RefreshCompassAndSpeedHighlights(); };
+                    card.Controls.Add(b);
+                    compassButtons.Add(new KeyValuePair<string, RoundButton>(d.ToString(), b));
+                }
+            }
+        }
+
+        RoundButton bPrev = new RoundButton();
+        bPrev.Text = "<"; bPrev.SetBounds(108, 488, 32, 27);
+        bPrev.Click += delegate { playing = false; StepFrame(-1); UpdatePlayBtn(); };
+        card.Controls.Add(bPrev);
+
+        btnPlayPause = new RoundButton();
+        btnPlayPause.Text = "暂停"; btnPlayPause.SetBounds(144, 488, 60, 27);
+        btnPlayPause.Click += delegate { TogglePlayPause(); };
+        card.Controls.Add(btnPlayPause);
+
+        RoundButton bNext = new RoundButton();
+        bNext.Text = ">"; bNext.SetBounds(208, 488, 32, 27);
+        bNext.Click += delegate { playing = false; StepFrame(1); UpdatePlayBtn(); };
+        card.Controls.Add(bNext);
+
+        lblFrameInfo = MakeLabel(card, "1 / 16", UiStyle.FSmall, UiStyle.InkSoft, 244, 488, 80, 27, ContentAlignment.MiddleLeft);
+
+        double[] rates = { 0.25, 0.5, 1.0, 2.0 };
+        string[] rLabels = { "0.25x", "0.5x", "1x", "2x" };
+        for (int i = 0; i < 4; i++)
+        {
+            RoundButton rb = new RoundButton();
+            rb.Text = rLabels[i]; rb.Tag = rates[i];
+            rb.SetBounds(108 + i * 53, 520, 50, 27);
+            rb.Font = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular);
+            double rv = rates[i];
+            rb.Click += delegate { rateMul = rv; RefreshCompassAndSpeedHighlights(); };
+            card.Controls.Add(rb);
+            speedPills.Add(new KeyValuePair<double, RoundButton>(rv, rb));
+        }
+
+        frameSlider = new NiceSlider();
+        frameSlider.Minimum = 0; frameSlider.Maximum = 15;
+        frameSlider.SetBounds(14, 578, 304, 26);
+        frameSlider.ValueChanged += delegate
+        {
+            if (mode == 0 && !syncing)
+            {
+                playing = false;
+                ClipDef def = Clips.All[curAct];
+                double localT = (frameSlider.Value + 0.5) * def.Duration / def.Count;
+                actClock = localT / def.Speed;
+                UpdatePlayBtn();
+            }
+        };
+        card.Controls.Add(frameSlider);
+
+        SetPreviewMode(0);
+    }
+
+    private void ApplyModeSwitch(int m)
+    {
+        mode = m;
+        if (m == 1)
+        {
+            sx = 154; sy = 104; svx = 0; svy = 0; sh = 0;
+            sCurClip = "idle"; sClipClock = 0; sIdleClock = 0; sWalkStart = 0; sWalkOff = 0; sRunHold = 0;
+        }
+        if (m == 2) InitLocalYarnSim();
+        RefreshCompassAndSpeedHighlights();
+        UpdatePlayBtn();
+    }
+
+    private void SetPreviewMode(int m)
+    {
+        ApplyModeSwitch(m);
+        if (modeSeg != null && modeSeg.SelectedIndex != m)
+        {
+            syncing = true;
+            modeSeg.SelectedIndex = m;
+            syncing = false;
+        }
+    }
+
+    private void SelectActionPreview(string clipKey)
+    {
+        SetPreviewMode(0);
+        curAct = clipKey;
+        actClock = 0; pauseAfterOneShot = 0;
+        playing = true;
+        RefreshCompassAndSpeedHighlights();
+        UpdatePlayBtn();
+    }
+
+    private void TogglePlayPause()
+    {
+        playing = !playing;
+        UpdatePlayBtn();
+    }
+
+    private void UpdatePlayBtn()
+    {
+        if (btnPlayPause != null) btnPlayPause.Text = playing ? "暂停" : "播放";
+    }
+
+    private void StepFrame(int delta)
+    {
+        if (mode != 0) SetPreviewMode(0);
+        ClipDef def = Clips.All[curAct];
+        int curIdx = GetPrevFrameIndex(def, curAct, curDir8);
+        int ni = (curIdx + delta) % def.Count;
+        if (ni < 0) ni += def.Count;
+        actClock = (ni + 0.01) * def.Duration / def.Count / def.Speed;
+    }
+
+    private int GetPrevFrameIndex(ClipDef def, string clip, int dir8)
+    {
+        double localT = actClock * def.Speed;
+        double phase = def.Loop ? (localT % def.Duration) / def.Duration : Math.Min(0.9999, Math.Max(0, localT / def.Duration));
+        int idx = (int)(phase * def.Count);
+        if (idx < 0) idx = 0;
+        if (idx >= def.Count) idx = def.Count - 1;
+        return idx;
+    }
+
+    private void RefreshCompassAndSpeedHighlights()
+    {
+        foreach (KeyValuePair<string, RoundButton> kv in compassButtons)
+            kv.Value.ActiveStyle = (mode == 0 && int.Parse(kv.Key) == curDir8);
+        foreach (KeyValuePair<double, RoundButton> kv in speedPills)
+            kv.Value.ActiveStyle = Math.Abs(kv.Key - rateMul) < 0.001;
+        string[] actKeys = { "idle", "walk", "run", "sit", "lieDown", "sleep", "wake", "stretch", "meow", "pawLeft", "pawRight", "pawBoth", "loading" };
+        for (int i = 0; i < actKeys.Length && i < actButtons.Count; i++)
+            actButtons[i].ActiveStyle = (mode == 0 && actKeys[i] == curAct);
+
+        lblModeHint.Text = mode == 0 ? "左下圆盘调朝向 · 下方滑块逐帧查看"
+            : (mode == 1 ? "鼠标移入舞台试试 · 移出自动演示"
+            : "拍球间隔一调就变 · 实时演示");
+    }
+
+    private Bitmap[] LoadPreviewFrames(string clip, int dir8)
+    {
+        if (pCacheCoat != app.coat)
+        {
+            foreach (Bitmap[] arr in pCache.Values) foreach (Bitmap b in arr) if (b != null) b.Dispose();
+            pCache.Clear();
+            pCacheCoat = app.coat;
+        }
+        ClipDef def = Clips.All[clip];
+        int d = def.NDirs == 4 ? (dir8 & ~1) : dir8;
+        string key = clip + "_" + d;
+        Bitmap[] cached;
+        if (pCache.TryGetValue(key, out cached)) return cached;
+
+        string dirPath = Path.Combine(app.framesDir, pCacheCoat);
+        Bitmap[] loaded = new Bitmap[def.Count];
+        for (int i = 0; i < def.Count; i++)
+        {
+            string fp = Path.Combine(dirPath, string.Format("{0}_{1}_{2}.png", clip, d, i));
+            try { if (File.Exists(fp)) loaded[i] = new Bitmap(fp); } catch { }
+        }
+        pCache[key] = loaded;
+        while (pCache.Count > 8)
+        {
+            string first = null;
+            foreach (string k in pCache.Keys) { if (k != key) { first = k; break; } }
+            if (first == null) break;
+            foreach (Bitmap b in pCache[first]) if (b != null) b.Dispose();
+            pCache.Remove(first);
+        }
+        return loaded;
+    }
+
+    private void EnsureYarnImgs()
+    {
+        if (yarnImgs != null) return;
+        yarnImgs = new Bitmap[32];
+        for (int i = 0; i < 32; i++)
+        {
+            string fp = Path.Combine(app.framesDir, "common", "yarn_" + i + ".png");
+            try { if (File.Exists(fp)) yarnImgs[i] = new Bitmap(fp); } catch { }
+        }
+    }
+
+    private void InitLocalYarnSim()
+    {
+        EnsureYarnImgs();
+        ybHomeX = 184; ybHomeY = 172; ybOffX = 0; ybOffY = 0; ybVx = 0; ybVy = 0; ybH = 0; ybVz = 0; ybRoll = 0;
+        ybPlayTimer = 0; ybNextSwat = 0.6; ybClock = 0; ybKickPending = false; ybIdx = 0;
+        sx = 154; sy = 104; svx = 0; svy = 0;
+        for (int i = 0; i < ybTail.Length; i++)
+            ybTail[i] = new PointF((float)(ybHomeX + i * 4), (float)(ybHomeY + i));
+        sCurClip = "walk"; sClipClock = 0; ybHomeInitDone = true;
+    }
+    private bool ybHomeInitDone = false;
+    private double pauseAfterOneShot = 0;
+
+    private void OnPreviewTick(object sender, EventArgs e)
+    {
+        DateTime now = DateTime.Now;
+        double dt = (now - lastPrevTick).TotalSeconds;
+        lastPrevTick = now;
+        if (dt <= 0 || dt > 0.12) dt = 0.033;
+        previewClock += dt;
+
+        double zoom = GetStageZoom();
+        if (mode == 0)
+        {
+            ClipDef def = Clips.All[curAct];
+            if (playing)
+            {
+                double adv = (curAct == "walk" || curAct == "run") ? 1.0 : app.animSpeedScale;
+                actClock += dt * rateMul * adv;
+                double scaledT = actClock * def.Speed;
+                if (!def.Loop && scaledT >= def.Duration)
+                {
+                    actClock = def.Duration / def.Speed;
+                    pauseAfterOneShot += dt;
+                    if (pauseAfterOneShot >= 0.55) { actClock = 0; pauseAfterOneShot = 0; }
+                }
+                else pauseAfterOneShot = 0;
+            }
+            int idx = GetPrevFrameIndex(def, curAct, curDir8);
+            if (idx != lastShownIdx || def.Count != lastShownCount)
+            {
+                lastShownIdx = idx; lastShownCount = def.Count;
+                lblFrameInfo.Text = (idx + 1) + " / " + def.Count;
+                syncing = true;
+                frameSlider.Maximum = def.Count - 1;
+                frameSlider.SetValueSilent(idx);
+                syncing = false;
+            }
+        }
+        else if (mode == 1)
+        {
+            StepFollowSim(dt, zoom);
+        }
+        else if (mode == 2)
+        {
+            if (!ybHomeInitDone) InitLocalYarnSim();
+            StepYarnPreviewSim(dt, zoom);
+        }
+
+        stage.Invalidate();
+    }
+
+    private double GetStageZoom()
+    {
+        double zoom = 0.70 * (app.petCanvasPx / 380.0);
+        if (zoom < 0.34) zoom = 0.34;
+        if (zoom > 1.1) zoom = 1.1;
+        return zoom;
+    }
+
+    private void StepFollowSim(double dt, double zoom)
+    {
+        double tx, ty;
+        bool mouseInside = mode == 1 && ((DateTime.Now - mouseLeaveTime).TotalSeconds < 2.0) && lastMouseInStage.X >= 0
+            && lastMouseInStage.X < stage.Width && lastMouseInStage.Y >= 0 && lastMouseInStage.Y < stage.Height;
+        if (mouseInside) { tx = lastMouseInStage.X; ty = lastMouseInStage.Y; }
+        else
+        {
+            tx = 154 + Math.Cos(previewClock * 1.9) * 104;
+            ty = 112 + Math.Sin(previewClock * 3.4) * 48;
+        }
+
+        double maxSpd = app.maxSpeedBase * zoom, gain = 6.5 * app.followGainScale, tau = 0.09 * app.smoothTauScale;
+        double dx = tx - sx, dy = ty - sy, dist = Math.Sqrt(dx * dx + dy * dy);
+        double rem = Math.Max(0, dist - 24 * zoom);
+        double desSpd = Math.Min(rem * gain, maxSpd);
+        double desVx = dist > 1e-3 ? dx / dist * desSpd : 0, desVy = dist > 1e-3 ? dy / dist * desSpd : 0;
+        double alpha = 1.0 - Math.Exp(-dt / Math.Max(0.02, tau));
+        svx += (desVx - svx) * alpha; svy += (desVy - svy) * alpha;
+        sx += svx * dt; sy += svy * dt;
+        sx = Math.Max(45, Math.Min(stage.Width - 45, sx));
+        sy = Math.Max(48, Math.Min(stage.Height - 36, sy));
+
+        double speed = Math.Sqrt(svx * svx + svy * svy);
+        if (speed > 20 * zoom)
+        {
+            double targetH = Math.Atan2(svx, svy);
+            double diff = targetH - sh;
+            while (diff > Math.PI) diff -= 2 * Math.PI;
+            while (diff < -Math.PI) diff += 2 * Math.PI;
+            sh += diff * (1 - Math.Exp(-dt / 0.18));
+        }
+
+        sClock += dt; sIdleClock += dt;
+        double wantWalk = dist > 30 * zoom ? 1 : 0;
+        sWalkStart = wantWalk > 0 ? sWalkStart + dt : 0;
+        sWalkOff = (dist < 23 * zoom && speed < 80 * zoom) ? sWalkOff + dt : 0;
+        sRunHold = (speed > app.runTriggerSpeed * zoom) ? sRunHold + dt : 0;
+
+        if (sCurClip == "run") { if (speed < 400 * zoom) sCurClip = "walk"; }
+        else if (sCurClip == "walk") { if (sRunHold > 0.14) sCurClip = "run"; else if (sWalkOff > 0.14) { sCurClip = "idle"; sIdleClock = 0; } }
+        else if (sWalkStart > 0.10) { sCurClip = "walk"; sIdleClock = 0; }
+        else if (sCurClip == "idle" && sIdleClock > app.idleToSitSec) { sCurClip = "sit"; sIdleClock = 0; }
+        else if (sCurClip == "sit" && dist > 34 * zoom) { sCurClip = "walk"; }
+
+        ClipDef def = Clips.All[sCurClip];
+        double gh = (sCurClip == "walk") ? Math.Min(1.95, Math.Max(0.4, speed / (120 * zoom))) : (sCurClip == "run" ? Math.Min(2.5, Math.Max(1.2, speed / (110 * zoom))) : 1.0);
+        sGaitHz += (gh - sGaitHz) * (1 - Math.Exp(-dt / 0.12));
+        double gaitAdv = sCurClip == "walk" ? sGaitHz * 0.72 : (sCurClip == "run" ? sGaitHz * 0.44 : app.animSpeedScale);
+        sClipClock += dt * gaitAdv;
+        curDir8 = ((int)Math.Round(sh / (Math.PI / 4.0)) % 8 + 8) % 8;
+        if (sCurClip != curAct) { curAct = sCurClip; actClock = sClipClock; lastShownIdx = -1; }
+        else actClock = sClipClock;
+
+        int idx = GetPrevFrameIndex(def, sCurClip, curDir8);
+        if (idx != lastShownIdx || def.Count != lastShownCount)
+        {
+            lastShownIdx = idx; lastShownCount = def.Count;
+            lblFrameInfo.Text = (idx + 1) + " / " + def.Count;
+        }
+    }
+
+    private void StepYarnPreviewSim(double dt, double zoom)
+    {
+        double a = -0.78;
+        double targetX = ybHomeX - Math.Sin(a) * 50 * zoom;
+        double targetY = ybHomeY - Math.Cos(a) * 28 * zoom;
+        double dx = targetX - sx, dy = targetY - sy, dist = Math.Sqrt(dx * dx + dy * dy);
+        bool settled = dist < 5 * zoom;
+        double maxSpd = 380 * zoom, gain = settled ? 8.0 : 3.4, tau = 0.14;
+        double rem = Math.Max(0, dist - (settled ? 2 : 8) * zoom);
+        double desSpd = Math.Min(rem * gain, maxSpd);
+        double desVx = dist > 1e-3 ? dx / dist * desSpd : 0, desVy = dist > 1e-3 ? dy / dist * desSpd : 0;
+        double alpha = 1 - Math.Exp(-dt / tau);
+        svx += (desVx - svx) * alpha; svy += (desVy - svy) * alpha;
+        sx += svx * dt; sy += svy * dt;
+
+        ybClock += dt;
+        ybPlayTimer += dt;
+        if (settled)
+        {
+            sh = a;
+            if (sCurClip == "walk") { sCurClip = "sit"; sClipClock = 0; }
+            bool isPaw = sCurClip == "pawLeft" || sCurClip == "pawRight" || sCurClip == "pawBoth";
+            if (!isPaw && sCurClip != "meow" && ybPlayTimer >= ybNextSwat)
+            {
+                ybPlayTimer = 0;
+                ybNextSwat = (1.8 + yRng.NextDouble() * 1.4) * app.yarnTempoScale;
+                double r = yRng.NextDouble();
+                if (r < 0.85)
+                {
+                    sCurClip = (ybAlt++ % 2 == 0) ? "pawLeft" : "pawRight";
+                    if (r < 0.2) sCurClip = "pawBoth";
+                    ybKickPending = true; ybKickTimer = 0; ybKickStr = sCurClip == "pawBoth" ? 1.4 : 1.05;
+                    sClipClock = 0;
+                }
+                else
+                {
+                    sCurClip = "meow"; ybNextSwat = 1.4 * app.yarnTempoScale; sClipClock = 0;
+                }
+            }
+        }
+        else
+        {
+            sCurClip = "walk";
+            double targetH = Math.Atan2(svx, svy);
+            double diff = targetH - sh;
+            while (diff > Math.PI) diff -= 2 * Math.PI; while (diff < -Math.PI) diff += 2 * Math.PI;
+            sh += diff * (1 - Math.Exp(-dt / 0.2));
+        }
+
+        double k = 22.0, damp = 3.6;
+        double ax = -k * ybOffX - damp * ybVx, ay = -k * ybOffY - damp * ybVy;
+        ybVx += ax * dt; ybVy += ay * dt;
+        ybOffX += ybVx * dt; ybOffY += ybVy * dt;
+        if (ybKickPending)
+        {
+            ybKickTimer += dt;
+            if (ybKickTimer >= 0.14)
+            {
+                ybKickPending = false;
+                double fx = ybHomeX + ybOffX, fy = ybHomeY + ybOffY;
+                double cgx = sx - Math.Sin(sh) * 42 * zoom, cgy = sy + (86 - Math.Cos(sh) * 26) * zoom;
+                double ddx = fx - cgx, ddy = (fy - cgy) * 1.6;
+                double len = Math.Max(1e-3, Math.Sqrt(ddx * ddx + ddy * ddy));
+                ybVx += ddx / len * 300 * zoom * ybKickStr; ybVy += ddy / len * 300 * zoom * ybKickStr;
+                double hop = 150 * zoom * ybKickStr;
+                if (hop > ybVz) ybVz = hop;
+            }
+        }
+        if (ybH > 0 || ybVz != 0)
+        {
+            ybVz -= 1250 * zoom * dt; ybH += ybVz * dt;
+            if (ybH <= 0) { ybH = 0; if (ybVz < -40 * zoom) ybVz = -ybVz * 0.38; else ybVz = 0; }
+        }
+        double stepDx = ybOffX - ybPrevOffX; ybPrevOffX = ybOffX;
+        ybRoll += stepDx / (20.0 * zoom);
+        int ridx = (int)Math.Round(ybRoll / (2 * Math.PI) * 32) % 32; if (ridx < 0) ridx += 32;
+        ybIdx = ridx;
+
+        float seg = (float)(5.2 * zoom);
+        float bx0 = (float)(ybHomeX + ybOffX), by0 = (float)(ybHomeY + ybOffY);
+        ybTail[0] = new PointF(bx0, by0);
+        for (int i = 1; i < ybTail.Length; i++)
+        {
+            float px0 = ybTail[i - 1].X, py0 = ybTail[i - 1].Y;
+            float tdx2 = ybTail[i].X - px0, tdy2 = ybTail[i].Y - py0;
+            float d = (float)Math.Sqrt(tdx2 * tdx2 + tdy2 * tdy2);
+            if (d < 1e-3f) { tdx2 = seg; tdy2 = 0; d = seg; }
+            float sway = (float)(Math.Sin(ybClock * 3.2 + i * 0.65) * 0.45 * zoom);
+            ybTail[i] = new PointF(px0 + tdx2 / d * seg - sway, py0 + tdy2 / d * seg + sway * 0.5f);
+        }
+
+        curAct = sCurClip;
+        int animDir8 = ((int)Math.Round(sh / (Math.PI / 4.0)) % 8 + 8) % 8;
+        curDir8 = animDir8;
+        sClipClock += dt * app.animSpeedScale;
+        actClock = sClipClock;
+        ClipDef def = Clips.All[sCurClip];
+        int idx = GetPrevFrameIndex(def, sCurClip, animDir8);
+        if (idx != lastShownIdx || def.Count != lastShownCount)
+        {
+            lastShownIdx = idx; lastShownCount = def.Count;
+            lblFrameInfo.Text = (idx + 1) + " / " + def.Count;
+        }
+        if (!def.Loop && actClock * def.Speed >= def.Duration) sClipClock = 0;
+    }
+    private double ybPrevOffX = 0;
+
+    private void RenderStage(Graphics g, Rectangle r)
+    {
+        double zoom = GetStageZoom();
+        string clipDraw = curAct;
+        int dirDraw = curDir8;
+        double groundX, groundY;
+
+        if (mode == 0)
+        {
+            groundX = r.Width * 0.5; groundY = r.Height * 0.80;
+        }
+        else
+        {
+            groundX = sx - Math.Sin(sh) * 42 * zoom;
+            groundY = sy + (86 - Math.Cos(sh) * 26) * zoom;
+        }
+
+        if (mode == 2) { EnsureYarnImgs(); DrawStageYarnShadowAndString(g, zoom); }
+
+        using (Brush shB = new SolidBrush(Color.FromArgb(24, 0, 0, 0)))
+            g.FillEllipse(shB, (float)(groundX - 34 * zoom), (float)(groundY - 8 * zoom), (float)(68 * zoom), (float)(14 * zoom));
+
+        ClipDef def = Clips.All[clipDraw];
+        Bitmap[] arr = LoadPreviewFrames(clipDraw, dirDraw);
+        int idx = GetPrevFrameIndex(def, clipDraw, dirDraw);
+        Bitmap bmp = (arr != null && idx >= 0 && idx < arr.Length) ? arr[idx] : null;
+        if (bmp != null)
+        {
+            float fw = (float)(300 * zoom), fh = (float)(300 * zoom);
+            float fx = (float)(groundX - 150 * zoom), fy = (float)(groundY - 240 * zoom);
+            g.DrawImage(bmp, new RectangleF(fx, fy, fw, fh));
+        }
+
+        if (mode == 1)
+        {
+            float cx, cy;
+            bool mouseInside = ((DateTime.Now - mouseLeaveTime).TotalSeconds < 2.0) && lastMouseInStage.X >= 0;
+            if (mouseInside) { cx = lastMouseInStage.X; cy = lastMouseInStage.Y; }
+            else { cx = (float)(154 + Math.Cos(previewClock * 1.9) * 104); cy = (float)(112 + Math.Sin(previewClock * 3.4) * 48); }
+            using (Pen p = new Pen(Color.FromArgb(120, 30, 30, 30), 1.5f)) using (Brush b = new SolidBrush(Color.White))
+            {
+                g.FillEllipse(b, cx - 5, cy - 5, 10, 10);
+                g.DrawEllipse(p, cx - 5, cy - 5, 10, 10);
+            }
+        }
+
+        if (mode == 2) DrawStageYarnBall(g, zoom);
+    }
+
+    private void DrawStageYarnShadowAndString(Graphics g, double zoom)
+    {
+        double fx = ybHomeX + ybOffX, fy = ybHomeY + ybOffY;
+        float sx0 = (float)fx, sy0 = (float)fy;
+        float yarnR = (float)(20 * zoom);
+        float shScale = (float)(1.0 - Math.Min(0.35, ybH / (90 * zoom)));
+        using (SolidBrush sb = new SolidBrush(Color.FromArgb(34, 0, 0, 0)))
+            g.FillEllipse(sb, sx0 - yarnR * 1.05f * shScale, sy0 - yarnR * 0.36f * shScale, yarnR * 2.1f * shScale, yarnR * 0.72f * shScale);
+
+        PointF[] pts = new PointF[ybTail.Length];
+        for (int i = 0; i < pts.Length; i++) pts[i] = ybTail[i];
+        using (Pen halo = new Pen(Color.FromArgb(246, 246, 243), (float)(5.2 * zoom)))
+        {
+            halo.StartCap = LineCap.Round; halo.EndCap = LineCap.Round; halo.LineJoin = LineJoin.Round;
+            g.DrawCurve(halo, pts, 0.45f);
+        }
+        using (Pen gold = new Pen(Color.FromArgb(233, 181, 58), (float)(2.6 * zoom)))
+        {
+            gold.StartCap = LineCap.Round; gold.EndCap = LineCap.Round; gold.LineJoin = LineJoin.Round;
+            g.DrawCurve(gold, pts, 0.45f);
+        }
+    }
+
+    private void DrawStageYarnBall(Graphics g, double zoom)
+    {
+        if (yarnImgs == null || yarnImgs[ybIdx] == null) return;
+        double fx = ybHomeX + ybOffX, fy = ybHomeY + ybOffY;
+        double yarnR = 20 * zoom;
+        float dw = (float)(120.0 * (yarnR / 26.0));
+        float cx = (float)fx, cy = (float)(fy - ybH - yarnR * 0.92);
+        g.DrawImage(yarnImgs[ybIdx], cx - dw / 2, cy - dw / 2, dw, dw);
+    }
+
+    // ---------------- Sync ----------------
+
+    private void SyncFromApp()
+    {
+        syncing = true;
+        try
+        {
+            SetSliderAndLabel("maxSpeed", (int)app.maxSpeedBase, "px/s", 1);
+            SetSliderAndLabel("gainScale", (int)Math.Round(app.followGainScale * 100), "×", 100);
+            SetSliderAndLabel("smoothTau", (int)Math.Round(app.smoothTauScale * 100), "×", 100);
+            SetSliderAndLabel("runSpeed", (int)app.runTriggerSpeed, "px/s", 1);
+            SetSliderAndLabel("awaySpeed", (int)app.awaySpeedBase, "px/s", 1);
+            SetSliderAndLabel("awayReturnSec", (int)Math.Round(app.awayReturnSec * 10), "s", 10);
+            SetSliderAndLabel("petSize", app.petCanvasPx, "px", 1);
+            SetSliderAndLabel("animSpeed", (int)Math.Round(app.animSpeedScale * 100), "×", 100);
+            SetSliderAndLabel("idleToSit", (int)Math.Round(app.idleToSitSec * 10), "秒", 10);
+            SetSliderAndLabel("sitToLie", (int)Math.Round(app.sitToLieSec * 10), "秒", 10);
+            SetSliderAndLabel("trickSec", (int)app.randomTrickSec, "秒", 1);
+            SetSliderAndLabel("yarnTempo", (int)Math.Round(app.yarnTempoScale * 100), "×", 100);
+
+            sliders["dotSize"].SetValueSilent((int)Math.Round(app.dotSizeRatio * 100));
+            valLabels["dotSize"].Text = "基准比例 " + app.dotSizeRatio.ToString("0.00");
+
+            checks["awayEnabled"].Checked = app.awayEnabled;
+            checks["dotEnabled"].Checked = app.IsDotCursorOn();
+            checks["catVisible"].Checked = app.catVisible;
+            checks["autoStart"].Checked = app.IsAutoStartPublic();
+            checks["clickPaw"].Checked = app.clickPawEnabled;
+            checks["randomTrick"].Checked = app.randomTrickEnabled;
+            checks["trickStretch"].Checked = app.trickStretchEnabled;
+            checks["trickMeow"].Checked = app.trickMeowEnabled;
+            checks["sleepEnabled"].Checked = app.sleepEnabled;
+            checks["circleEnabled"].Checked = app.circleEnabled;
+            cbLeftMode.SelectedIndex = Math.Max(0, Math.Min(3, app.leftClickMode));
+
+            RefreshControlsLight();
+        }
+        finally { syncing = false; }
+    }
+
+    private void SetSliderAndLabel(string key, int intVal, string unit, double div)
+    {
+        NiceSlider s = sliders[key];
+        s.SetValueSilent(intVal);
+        valLabels[key].Text = FormatVal(intVal / div, unit);
+    }
+
+    private void RefreshControlsLight()
+    {
+        if (skinCards != null)
+            foreach (SkinCard c in skinCards) c.Selected = c.CoatKey == app.coat;
+        if (colorSwatches != null)
+        {
+            Color cur = Color.White;
+            try { cur = ColorTranslator.FromHtml(app.dotColorHex); } catch { }
+            for (int i = 0; i < colorSwatches.Length; i++)
+            {
+                bool match = colorSwatches[i].BackColor.ToArgb() == cur.ToArgb();
+                colorSwatches[i].FlatAppearance.BorderSize = match ? 3 : 1;
+                colorSwatches[i].FlatAppearance.BorderColor = match ? UiStyle.AccentText : Color.FromArgb(200, 203, 210);
+            }
+        }
+        if (checks.ContainsKey("dotEnabled")) checks["dotEnabled"].Checked = app.IsDotCursorOn();
+        if (checks.ContainsKey("catVisible")) checks["catVisible"].Checked = app.catVisible;
+    }
+
+    internal void TestSetView(int tabIdx, int mMode, string clip)
+    {
+        SetPageIndex(tabIdx);
+        if (navSeg != null) navSeg.SelectedIndex = tabIdx;
+        if (mMode >= 0) SetPreviewMode(mMode);
+        if (mMode == 0 && !string.IsNullOrEmpty(clip) && Clips.All.ContainsKey(clip))
+        {
+            curAct = clip; actClock = 0; playing = true;
+            RefreshCompassAndSpeedHighlights(); UpdatePlayBtn();
+        }
+        Refresh();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        if (pTimer != null) { pTimer.Stop(); pTimer.Dispose(); pTimer = null; }
+        foreach (Bitmap[] arr in pCache.Values) foreach (Bitmap b in arr) if (b != null) b.Dispose();
+        pCache.Clear();
+        if (yarnImgs != null) foreach (Bitmap b in yarnImgs) if (b != null) b.Dispose();
+        base.OnFormClosed(e);
+    }
+}

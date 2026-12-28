@@ -1,0 +1,27 @@
+THIRD-PARTY INSPIRATION & ASSET ATTRIBUTION
+===========================================
+
+1. Original Inspiration: Cat Cursor
+   - Original Creator: Bitan Paul
+   - Official Website: https://www.catcursor.space/
+   - Web Play Version: https://play.catcursor.space/
+
+   This desktop pet project was inspired by Bitan Paul's "Cat Cursor".
+   The cat character concept, skeletal animation approach, behaviors,
+   and overall cursor companion concept originate from the original work.
+
+2. Character Artwork and Animation Frames
+   - Files under `desktop/frames/` (white / black / orange cat pose frames,
+     yarn ball frames, icons and thumbnails derived from them) depict or are
+     derived from the character design and animation rig of Cat Cursor.
+   - They are NOT covered by the MIT license in LICENSE.
+   - All rights in the original character design and animation rig belong
+     to their respective original creator, Bitan Paul.
+   - They are included here for non-commercial learning and personal desktop
+     customization only. For commercial use, please obtain permission from
+     the original creator and support the official Cat Cursor product.
+
+3. Non-Affiliation
+   - This is an unofficial, community-made Windows desktop implementation.
+   - It is not affiliated with, endorsed by, or sponsored by Bitan Paul or
+     the official Cat Cursor product.
