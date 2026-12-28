@@ -585,6 +585,7 @@ internal class SettingsForm : Form
     private string[] actKeyOrder = new string[0];
     private ModernDropdown cbBioPreset;
     private PetStatBar barHunger, barEnergy, barMood, barXp;
+    private RoundButton btnPetStyleApple, btnPetStyleClassic;
     private Label lblBioStatus;
     private double petUiTickClock = 0;
     private SkinCard[] skinCards;
@@ -1031,9 +1032,21 @@ internal class SettingsForm : Form
         p.AutoScrollMinSize = new Size(0, 786);
 
         ModernCard card1 = new ModernCard();
-        card1.Title = "生物钟作息（默认读取电脑系统时间）";
+        card1.Title = "生物钟作息";
         card1.SetBounds(0, 0, 622, 226);
         p.Controls.Add(card1);
+
+        MakeLabel(card1, "界面风格", UiStyle.FSmall, UiStyle.Muted, 328, 15, 80, 26, ContentAlignment.MiddleLeft);
+        btnPetStyleApple = new RoundButton();
+        btnPetStyleApple.Text = "苹果高级风"; btnPetStyleApple.Font = UiStyle.FSmall; btnPetStyleApple.PillShape = true;
+        btnPetStyleApple.SetBounds(414, 15, 96, 26);
+        btnPetStyleApple.Click += delegate { SetPetUiStyle(1); };
+        card1.Controls.Add(btnPetStyleApple);
+        btnPetStyleClassic = new RoundButton();
+        btnPetStyleClassic.Text = "经典游戏风"; btnPetStyleClassic.Font = UiStyle.FSmall; btnPetStyleClassic.PillShape = true;
+        btnPetStyleClassic.SetBounds(516, 15, 96, 26);
+        btnPetStyleClassic.Click += delegate { SetPetUiStyle(0); };
+        card1.Controls.Add(btnPetStyleClassic);
 
         AddToggleRow(card1, "bioEnabled", "开启生物钟作息", "按电脑时间自动吃饭、午睡、夜间睡觉；大幅移动鼠标会自然唤醒小猫", 42, true, 622);
         MakeLabel(card1, "作息时段预设", UiStyle.FBody, UiStyle.InkSoft, 22, 98, 240, 30, ContentAlignment.MiddleLeft);
@@ -1126,7 +1139,52 @@ internal class SettingsForm : Form
         card3.Controls.Add(bPlay);
 
         lblBioStatus = MakeLabel(card3, "", UiStyle.FSmall, UiStyle.Muted, 22, 270, 576, 24, ContentAlignment.MiddleLeft);
+        ApplyPetUiStyleVisuals();
         RefreshPetStatsOnly();
+    }
+
+    private void SetPetUiStyle(int style)
+    {
+        app.petUiStyle = (style == 0 ? 0 : 1);
+        AfterAnyChange();
+        ApplyPetUiStyleVisuals();
+        RefreshPetStatsOnly();
+        if (stage != null) stage.Invalidate();
+    }
+
+    internal void ApplyPetUiStyleVisuals()
+    {
+        bool apple = (app.petUiStyle == 1);
+        Color hCol = apple ? Color.FromArgb(255, 159, 10) : Color.FromArgb(236, 166, 44);
+        Color eCol = apple ? Color.FromArgb(10, 132, 255) : Color.FromArgb(92, 158, 236);
+        Color mCol = apple ? Color.FromArgb(255, 55, 95) : Color.FromArgb(244, 128, 154);
+        Color xCol = apple ? Color.FromArgb(48, 209, 88) : Color.FromArgb(88, 190, 138);
+        PetStatBar[] bars = { barHunger, barEnergy, barMood, barXp, psHunger, psEnergy, psMood, psXp };
+        Color[] cols = { hCol, eCol, mCol, xCol, hCol, eCol, mCol, xCol };
+        for (int i = 0; i < bars.Length; i++)
+        {
+            if (bars[i] != null && !bars[i].IsDisposed)
+            {
+                bars[i].UiStyleMode = apple ? 1 : 0;
+                bars[i].BarColor = cols[i];
+                bars[i].Invalidate();
+            }
+        }
+        if (btnPetStyleApple != null)
+        {
+            btnPetStyleApple.PrimaryStyle = apple;
+            btnPetStyleApple.CustomBack = apple ? UiStyle.DarkBtn : UiStyle.TonalBg;
+        }
+        if (btnPetStyleClassic != null)
+        {
+            btnPetStyleClassic.PrimaryStyle = !apple;
+            btnPetStyleClassic.CustomBack = !apple ? UiStyle.DarkBtn : UiStyle.TonalBg;
+        }
+        if (petStageCard != null && !petStageCard.IsDisposed)
+        {
+            petStageCard.BackColor = apple ? Color.FromArgb(245, 246, 248) : Color.FromArgb(250, 250, 251);
+            petStageCard.Invalidate();
+        }
     }
 
     internal void RefreshPetStatsOnly()
@@ -2094,7 +2152,7 @@ internal class SettingsForm : Form
         string lbl, mk, mn, nx;
         string ph = BioPet.EvaluatePhase(effMin, app.bioWakeHour, app.bioSleepHour, out lbl, out mk, out mn, out nx);
         string clockText = (app.IsUsingSimClock() ? "模拟 " : "系统 ") + BioPet.FormatHour(effMin / 60.0);
-        BioPet.DrawStageBackdrop(g, r, ph, clockText, lbl);
+        BioPet.DrawStageBackdrop(g, r, ph, clockText, lbl, app.petUiStyle);
 
         string clipDraw = GetStageBioClipForPhase(ph);
         ClipDef def = Clips.All[clipDraw];
@@ -2128,32 +2186,12 @@ internal class SettingsForm : Form
         else if (ph == "sleep") bub = "晚安喵，做个好梦~";
         else if (ph == "nap") bub = "午后小憩，晒晒肚皮";
         else if (ph == "windDown") bub = "伸个懒腰，准备睡觉";
-        if (bub != "") ActionFx.DrawBubble(g, bub, groundX, 34f, ph == "sleep" ? Color.FromArgb(130, 128, 210) : Color.FromArgb(235, 175, 44));
+        if (bub != "") ActionFx.DrawBubble(g, bub, groundX, 66f, ph == "sleep" ? Color.FromArgb(130, 128, 210) : Color.FromArgb(235, 175, 44), app.petUiStyle == 1);
 
         // Bottom HUD badge in screen coordinates
-        Rectangle hr = new Rectangle(10, r.Height - 28, r.Width - 20, 22);
-        using (GraphicsPath hp = UiStyle.RoundPath(hr, 10))
-        using (SolidBrush hb = new SolidBrush(Color.FromArgb(248, 255, 255, 255)))
-            g.FillPath(hb, hp);
-        using (Pen hpen = new Pen(Color.FromArgb(235, 175, 44), 1f))
-        using (GraphicsPath hp2 = UiStyle.RoundPath(hr, 10))
-            g.DrawPath(hpen, hp2);
+        Rectangle hr = new Rectangle(10, r.Height - 30, r.Width - 20, 24);
         string stTxt = BioPet.ShortStatus(ph, clipDraw, app.petHunger, app.petEnergy, app.petMood);
-        using (Font hf = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold))
-            TextRenderer.DrawText(g, "Lv." + app.GetPetLevel() + " " + stTxt, hf, new Rectangle(20, hr.Y, 140, hr.Height),
-                Color.FromArgb(75, 68, 60), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
-        int bx = hr.Right - 72, bw = 62;
-        using (SolidBrush tb = new SolidBrush(Color.FromArgb(232, 232, 236)))
-        {
-            g.FillRectangle(tb, bx, hr.Y + 5, bw, 4);
-            g.FillRectangle(tb, bx, hr.Y + 13, bw, 4);
-        }
-        int hw = (int)Math.Round(bw * Math.Max(0, Math.Min(100, app.petHunger)) / 100.0);
-        int ew = (int)Math.Round(bw * Math.Max(0, Math.Min(100, app.petEnergy)) / 100.0);
-        using (SolidBrush ob = new SolidBrush(Color.FromArgb(236, 166, 44)))
-            g.FillRectangle(ob, bx, hr.Y + 5, Math.Max(3, hw), 4);
-        using (SolidBrush bb = new SolidBrush(Color.FromArgb(92, 158, 236)))
-            g.FillRectangle(bb, bx, hr.Y + 13, Math.Max(3, ew), 4);
+        BioPet.DrawStageBottomHud(g, hr, app.GetPetLevel(), app.petHunger, app.petEnergy, stTxt, app.petUiStyle);
     }
 
     private void DrawStageYarnShadowAndString(Graphics g, double zoom)
@@ -2271,6 +2309,7 @@ internal class SettingsForm : Form
         }
         if (checks.ContainsKey("dotEnabled")) checks["dotEnabled"].Checked = app.IsDotCursorOn();
         if (checks.ContainsKey("catVisible")) checks["catVisible"].Checked = app.catVisible;
+        ApplyPetUiStyleVisuals();
     }
 
     internal void TestSetView(int tabIdx, int mMode, string clip)
@@ -2304,6 +2343,7 @@ internal class PetStatBar : Control
     public string Suffix = "";
     public int Value = 50;
     public Color BarColor = Color.FromArgb(236, 166, 44);
+    public int UiStyleMode = 0;
 
     public PetStatBar()
     {
@@ -2316,6 +2356,32 @@ internal class PetStatBar : Control
         base.OnPaint(e);
         Graphics g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (UiStyleMode == 1)
+        {
+            bool compactA = Width < 360;
+            int trackXA = compactA ? 56 : 86;
+            int suffixWA = compactA ? 98 : 108;
+            int trackWA = Math.Max(40, Width - trackXA - suffixWA);
+            using (Font cfA = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular))
+                TextRenderer.DrawText(g, Caption, cfA, new Rectangle(0, 0, trackXA - 6, Height),
+                    Color.FromArgb(255, 60, 60, 67), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+            int ty = (Height - 6) / 2;
+            using (GraphicsPath trk = UiStyle.RoundPath(new Rectangle(trackXA, ty, trackWA, 6), 3))
+            using (SolidBrush tbA = new SolidBrush(Color.FromArgb(24, 0, 0, 0)))
+                g.FillPath(tbA, trk);
+            float ratioA = Math.Max(0, Math.Min(100, Value)) / 100f;
+            if (ratioA > 0)
+            {
+                int fw = Math.Max(6, (int)Math.Round(trackWA * ratioA));
+                using (GraphicsPath fp = UiStyle.RoundPath(new Rectangle(trackXA, ty, fw, 6), 3))
+                using (SolidBrush fbA = new SolidBrush(BarColor))
+                    g.FillPath(fbA, fp);
+            }
+            using (Font vfA = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular))
+                TextRenderer.DrawText(g, Suffix, vfA, new Rectangle(trackXA + trackWA + 10, 0, Width - trackXA - trackWA - 10, Height),
+                    Color.FromArgb(255, 130, 132, 140), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+            return;
+        }
         using (Font cf = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular))
         using (SolidBrush tb = new SolidBrush(Color.FromArgb(92, 88, 84)))
             g.DrawString(Caption, cf, tb, new PointF(0, 3));
