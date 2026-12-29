@@ -1,6 +1,6 @@
 # Cat Cursor Pet · Windows 桌面小猫光标
 
-> **当前正式版：v1.1.0** · [GitHub Release 下载页](https://github.com/akkomylove/cat-cursor-pet/releases/tag/v1.1.0) · [更新日志 CHANGELOG](CHANGELOG.md)
+> **当前正式版：v1.1.1** · [GitHub Release 下载页](https://github.com/akkomylove/cat-cursor-pet/releases/tag/v1.1.1) · [更新日志 CHANGELOG](CHANGELOG.md)
 
 > 一只跟在你鼠标旁边跑、会拍爪、会玩毛线球、打字时躲到一边自娱自乐的桌面小猫。
 > 集成**原版官网 11 个动作与原版音效**、**毛线球目录 + 无边框实时画幕控制面板**、**只在驻地玩耍触发的抓头拖拽**、传送门换肤与双猫「老吴」打架彩蛋、10 套萌宠新动作，以及按系统时间作息的电子宠物养成。
@@ -104,7 +104,7 @@
 ### 4. 桌面基础互动与毛线球玩法
 - **平滑跟手**：运动控制器按原版网页速度驱动步态（走路相位随实际速度变速）+ 迟滞计时器，不会来回急冲；待机与坐下保持 1 倍速自然呼吸。
 - **`Ctrl+Shift+左键` 放球 / 换位置**：毛线球直接落在鼠标点击处，小猫自己走过去坐下玩；已在玩耍时按一次可换球的位置（优先于抓猫）。**支持跨显示器放球**：距离较远（如放在另一块屏）时小猫加快脚步跑过去，只有走到球旁（20px 内）才坐下玩，不会在半路计时到点就原地坐下。
-- **按住拖球抛掷与追球（Drag yarn）**：按住毛线球左键拖动超过 7px 即可拖着球移动（按住再久也不会中途脱手），松手按拖动速度抛掷；**把球拖远或拖到另一块屏幕时，小猫会起身追着球跑**，等你把球放下后自己走到球旁再继续玩，不会留在原地对着空气扑咬。
+- **按住拖球抛掷与追球（Drag yarn）**：按住毛线球左键拖动超过 7px 即可拖着球移动（按住再久也不会中途脱手），松手按拖动速度抛掷；**把球拖远或拖到另一块屏幕时，小猫会正脸朝着球的方向追着跑**，球放下后自己走到球旁坐下并转头正对球再玩，不会留在原地对着空气扑咬，也不会背身倒走或被光标路过冻结在半路。
 - **原地单击球收回**：左键原地单击毛线球（位移小于 7px），小猫完整播放 1.15 秒喵叫回应（不被走路状态机立即覆盖）后再恢复跟手。
 - **独立分层浮窗绘制毛线球**：球体、卷绳与投影绘制在独立透明置顶浮窗（`YarnBallOverlay`）中，根据相对角度自动与猫窗口保持前后遮挡关系——把球拖到离猫很远或副屏也不会被猫窗口裁掉或留下边缘残线。
 - **点猫身不误收回**：鼠标移到猫身、点击猫身均正常穿透给下层应用，不收回毛线球。
@@ -178,12 +178,15 @@
 | `feat/pet-system-toggle` | 宠物功能总开关（一键切换纯光标模式，养成进度冻结保留） |
 | `feat/orig-moves-panel-drag` | 补齐原版 11 动作与音效、毛线球目录面板改版、黑猫图标、驻地抓头拖拽收敛与拖球独立浮窗 |
 | `release/1.1.0`（正式标签 `v1.1.0`） | 1.1.0 正式版发版：统一版本号元数据（DisplayVersion 与 exe 文件版本 `1.1.0.0`）、更新日志与发布文档；标签打在 `develop` 合并提交上 |
+| `fix/drag-yarn-grab-rework` / `fix/drag-yarn-cross-screen-real` / `fix/yarn-chase-heading` | 驻地抓头命中与手感重做、真实吞键按住状态与跨屏放球/拖球追球修复、追球朝向与落座面向球对齐 |
+| `release/1.1.1`（正式标签 `v1.1.1`） | 1.1.1 修复正式版发版：汇总上述驻地抓头、跨屏拖拽/毛线球、追球朝向修复，版本号更新至 `1.1.1.0`；标签打在 `develop` 合并提交上 |
 
 ## 📥 下载与安装（普通用户）
 
-- **v1.1.0 正式版下载**（[Release 页面与 SHA-256 校验值](https://github.com/akkomylove/cat-cursor-pet/releases/tag/v1.1.0)）：
-  - 直接安装版（单文件自解压安装器）：[CatCursor_Setup.exe](https://github.com/akkomylove/cat-cursor-pet/releases/download/v1.1.0/CatCursor_Setup.exe)
-  - 微信 / QQ 分享压缩包（解压后运行内部 exe）：[CatCursor_Setup.zip](https://github.com/akkomylove/cat-cursor-pet/releases/download/v1.1.0/CatCursor_Setup.zip)
+- **v1.1.1 正式版下载**（[Release 页面与 SHA-256 校验值](https://github.com/akkomylove/cat-cursor-pet/releases/tag/v1.1.1)）：
+  - 直接安装版（单文件自解压安装器）：[CatCursor_Setup.exe](https://github.com/akkomylove/cat-cursor-pet/releases/download/v1.1.1/CatCursor_Setup.exe)
+  - 微信 / QQ 分享压缩包（解压后运行内部 exe）：[CatCursor_Setup.zip](https://github.com/akkomylove/cat-cursor-pet/releases/download/v1.1.1/CatCursor_Setup.zip)
+  - 老版本存档：[v1.1.0 Release](https://github.com/akkomylove/cat-cursor-pet/releases/tag/v1.1.0)（1.1.0 存在驻地抓头与跨屏毛线球问题，建议直接安装 1.1.1）
 - 直接运行 `CatCursor_Setup.exe`；若通过微信/QQ 传输，可发送 `CatCursor_Setup.zip` 解压后运行。
 - 安装到当前用户目录（`%LOCALAPPDATA%\CatCursorPet`），**无需管理员权限**，自动创建开始菜单快捷方式与卸载注册表入口（Publisher: AKKO）。
 - 卸载器会自动还原系统默认鼠标箭头、清理注册表与快捷方式并删除安装文件。
@@ -219,7 +222,7 @@
 3. 将主程序、卸载器、`使用说明.txt`、两个 cmd、`restore-cursor.ps1`、`desktop/frames/` 动作帧与 `desktop/sounds/` 音效打包为 `installer_src/payload.zip`（不含个人 `settings.txt` 与光标备份）。
 4. 编译单文件自解压安装器 `CatCursor_Setup.exe`（带黑猫 `cat.ico`）。如需压缩包用于 IM 传输，可再执行 `Compress-Archive CatCursor_Setup.exe CatCursor_Setup.zip -Force`。
 
-三个可执行文件（主程序、卸载器、安装器）统一编译链接根目录 `VersionInfo.cs`，Windows 文件属性中的文件版本均为 `1.1.0.0`、产品版本均为 `1.1.0`。
+三个可执行文件（主程序、卸载器、安装器）统一编译链接根目录 `VersionInfo.cs`，Windows 文件属性中的文件版本均为 `1.1.1.0`、产品版本均为 `1.1.1`。
 
 ### 自测参数（均隔离使用临时配置文件并恢复原 `settings.txt`，不污染个人配置）
 | 参数 | 验证内容 | 汇总日志标记 |
@@ -265,7 +268,7 @@ cat-cursor-pet/
 ├── docs/
 │   ├── ACTION_DESIGN_STANDARD.md
 │   └── screenshots/
-├── VersionInfo.cs                 # 三端统一程序集与文件版本信息（1.1.0.0）
+├── VersionInfo.cs                 # 三端统一程序集与文件版本信息（1.1.1.0）
 ├── build.ps1                      # 一键源码构建脚本
 ├── CHANGELOG.md                   # 版本更新日志
 ├── LICENSE                        # MIT（仅适用于原创代码部分）
