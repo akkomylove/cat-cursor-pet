@@ -684,6 +684,15 @@ internal class SettingsForm : Form
         else if (key == "trickBelly") app.trickBellyEnabled = val;
         else if (key == "trickTail") app.trickTailEnabled = val;
         else if (key == "trickEat") app.trickEatEnabled = val;
+        else if (key == "trickScratch") app.trickScratchEnabled = val;
+        else if (key == "trickLeap") app.trickLeapEnabled = val;
+        else if (key == "trickPurr") app.trickPurrEnabled = val;
+        else if (key == "trickPounce") app.trickPounceEnabled = val;
+        else if (key == "trickFaceWash") app.trickFaceWashEnabled = val;
+        else if (key == "trickLoaf") app.trickLoafEnabled = val;
+        else if (key == "trickSpin") app.trickSpinEnabled = val;
+        else if (key == "trickYawn") app.trickYawnEnabled = val;
+        else if (key == "trickBunny") app.trickBunnyEnabled = val;
         else if (key == "sleepEnabled") app.sleepEnabled = val;
         else if (key == "circleEnabled") app.circleEnabled = val;
         else if (key == "dragEnabled") app.dragEnabled = val;
@@ -1208,10 +1217,13 @@ internal class SettingsForm : Form
         }
     }
 
+    private SegmentedControl segScratchMode;
+
     private void BuildFunActionPage(Panel p)
     {
+        p.AutoScroll = true;
         ModernCard card1 = new ModernCard();
-        card1.Title = "新增萌宠动作（一键试演）";
+        card1.Title = "经典萌宠动作 · 一键试演";
         card1.SetBounds(0, 0, 648, 248);
         p.Controls.Add(card1);
 
@@ -1246,19 +1258,82 @@ internal class SettingsForm : Form
             card1.Controls.Add(box);
         }
 
-        ModernCard card2 = new ModernCard();
-        card2.Title = "加入空闲随机卖萌池与播放速度";
-        card2.SetBounds(0, 262, 648, 210);
-        p.Controls.Add(card2);
-        AddHalfToggle(card2, "trickRoll", "随机打滚", 22, 46);
-        AddHalfToggle(card2, "trickTail", "随机甩尾巴", 326, 46);
-        AddHalfToggle(card2, "trickBelly", "随机摸肚肚", 22, 82);
-        AddHalfToggle(card2, "trickEat", "随机干饭（默认关）", 326, 82);
-        AddSliderRow(card2, "trickAmp", "新动作速度倍率", "调节打滚、摸肚肚、甩尾巴、干饭的播放快慢（1.0× 原速）",
-            40, 200, "×", 100, delegate(double v) { app.trickAmpScale = v; }, 118);
+        ModernCard cardNew = new ModernCard();
+        cardNew.Title = "萌宠动作库（开关同时控制随机池与玩法联动）";
+        cardNew.SetBounds(0, 262, 648, 438);
+        p.Controls.Add(cardNew);
 
-        MakeLabel(p, "提示：随机卖萌间隔在「动作习惯」调；干饭默认不随机，点上方按钮即可开饭。",
-            UiStyle.FSmall, UiStyle.Muted, 22, 488, 604, 26, ContentAlignment.MiddleLeft);
+        string[,] newItems =
+        {
+            { "挠挠头", "前爪/后爪可自选", "trickScratch" },
+            { "远跳找你", "隔太远蓄力飞扑", "trickLeap" },
+            { "咕噜转圈", "原地开心转一圈", "trickPurr" },
+            { "扭屁股扑击", "蓄力飞扑拍球", "trickPounce" },
+            { "舔爪洗脸", "饭后洗脸理毛", "trickFaceWash" },
+            { "面包猫", "久不动揣手手", "trickLoaf" },
+            { "转晕摔倒", "原版眩晕翻滚", "trickSpin" },
+            { "哈欠懒腰", "睡醒舒展哈欠", "trickYawn" },
+            { "兔子蹬", "抱球抱爪连蹬", "trickBunny" }
+        };
+        string[] cardClips = { "scratchFront", "leap", "purr360", "pounce", "faceWash", "loaf", "spinFall", "yawnStretch", "bunnyKick" };
+        for (int i = 0; i < 9; i++)
+        {
+            ModernCard sub = new ModernCard();
+            int col = i % 3, row = i / 3;
+            sub.SetBounds(16 + col * 210, 46 + row * 108, 196, 100);
+            string tglKey = newItems[i, 2];
+            string clipPreview = cardClips[i];
+
+            MakeLabel(sub, newItems[i, 0], UiStyle.FBody, UiStyle.Ink, 12, 8, 132, 24, ContentAlignment.MiddleLeft);
+            MakeLabel(sub, newItems[i, 1], UiStyle.FSmall, UiStyle.Muted, 12, 32, 174, 22, ContentAlignment.MiddleLeft);
+
+            ToggleSwitch t = new ToggleSwitch();
+            t.SetBounds(146, 10, 40, 22);
+            t.CheckedChanged += delegate { if (!syncing) applyToggle(tglKey, t.Checked, false); };
+            sub.Controls.Add(t);
+            checks[tglKey] = t;
+
+            RoundButton bPrev = new RoundButton();
+            bPrev.Text = "预览"; bPrev.Font = UiStyle.FSmall;
+            bPrev.SetBounds(12, 60, 80, 28);
+            bPrev.Click += delegate { SelectActionPreview(clipPreview); };
+            sub.Controls.Add(bPrev);
+
+            RoundButton bDesk = new RoundButton();
+            bDesk.Text = "桌面演"; bDesk.Font = UiStyle.FSmall;
+            bDesk.CustomBack = UiStyle.AccentSoft;
+            bDesk.SetBounds(102, 60, 80, 28);
+            bDesk.Click += delegate { app.RequestDesktopClipPublic(clipPreview); };
+            sub.Controls.Add(bDesk);
+            cardNew.Controls.Add(sub);
+        }
+
+        MakeLabel(cardNew, "挠头方式", UiStyle.FBody, UiStyle.InkSoft, 22, 380, 110, 28, ContentAlignment.MiddleLeft);
+        segScratchMode = new SegmentedControl(new string[] { "随机前后爪", "只用前爪", "只用后爪" });
+        segScratchMode.Font = UiStyle.FBody;
+        segScratchMode.SetBounds(138, 379, 360, 32);
+        segScratchMode.SelectedIndexChanged += delegate
+        {
+            if (!syncing) { app.scratchMode = segScratchMode.SelectedIndex; AfterAnyChange(); }
+        };
+        cardNew.Controls.Add(segScratchMode);
+
+        ModernCard card2 = new ModernCard();
+        card2.Title = "经典随机池与触发参数";
+        card2.SetBounds(0, 712, 648, 434);
+        p.Controls.Add(card2);
+        AddHalfToggle(card2, "trickRoll", "随机打滚", 22, 44);
+        AddHalfToggle(card2, "trickTail", "随机甩尾", 326, 44);
+        AddHalfToggle(card2, "trickBelly", "随机摸肚", 22, 80);
+        AddHalfToggle(card2, "trickEat", "随机干饭", 326, 80);
+        AddSliderRow(card2, "trickAmp", "新动作速度倍率", "调节趣味卖萌动作的播放快慢（1.0× 原速）",
+            40, 200, "×", 100, delegate(double v) { app.trickAmpScale = v; }, 118);
+        AddSliderRow(card2, "leapMinDist", "远跳触发距离", "小猫离鼠标超过这个距离才可能起跳",
+            250, 1000, "px", 1, delegate(double v) { app.leapMinDist = v; }, 190);
+        AddSliderRow(card2, "leapProb", "远跳触发概率", "每次远离鼠标时触发远跳的概率",
+            0, 100, "%", 1, delegate(double v) { app.leapProb = v / 100.0; }, 262);
+        AddSliderRow(card2, "loafStillSec", "面包猫等待时长", "鼠标静止且小猫坐着超过此时长就变面包猫",
+            6, 30, "秒", 1, delegate(double v) { app.loafStillSec = v; }, 334);
     }
 
     private void AddHalfToggle(Control parent, string key, string text, int x, int y)
@@ -1621,7 +1696,7 @@ internal class SettingsForm : Form
     {
         SetPreviewMode(0);
         curAct = clipKey;
-        if (clipKey == "bellyRub" || clipKey == "eat") curDir8 = 2;
+        if (clipKey == "bellyRub" || clipKey == "eat" || clipKey == "scratchBack") curDir8 = 2;
         actClock = 0; pauseAfterOneShot = 0;
         playing = true;
         RefreshCompassAndSpeedHighlights();
@@ -2249,6 +2324,10 @@ internal class SettingsForm : Form
             SetSliderAndLabel("dragSwingScale", (int)Math.Round(app.dragSwingScale * 100), "×", 100);
             SetSliderAndLabel("dragHoldSec", (int)Math.Round(app.dragHoldSec * 10), "s", 10);
             SetSliderAndLabel("trickAmp", (int)Math.Round(app.trickAmpScale * 100), "×", 100);
+            SetSliderAndLabel("leapMinDist", (int)Math.Round(app.leapMinDist), "px", 1);
+            SetSliderAndLabel("leapProb", (int)Math.Round(app.leapProb * 100), "%", 1);
+            SetSliderAndLabel("loafStillSec", (int)Math.Round(app.loafStillSec), "秒", 1);
+            if (segScratchMode != null) segScratchMode.SelectedIndex = Math.Max(0, Math.Min(2, app.scratchMode));
             SetSliderAndLabel("bioWakeHour", app.bioWakeHour, "点", 1);
             SetSliderAndLabel("bioSleepHour", app.bioSleepHour, "点", 1);
             SetSliderAndLabel("bioSimHour", (int)Math.Round(app.bioSimHour * 4), "时", 4);
@@ -2269,6 +2348,15 @@ internal class SettingsForm : Form
             checks["trickBelly"].Checked = app.trickBellyEnabled;
             checks["trickTail"].Checked = app.trickTailEnabled;
             checks["trickEat"].Checked = app.trickEatEnabled;
+            checks["trickScratch"].Checked = app.trickScratchEnabled;
+            checks["trickLeap"].Checked = app.trickLeapEnabled;
+            checks["trickPurr"].Checked = app.trickPurrEnabled;
+            checks["trickPounce"].Checked = app.trickPounceEnabled;
+            checks["trickFaceWash"].Checked = app.trickFaceWashEnabled;
+            checks["trickLoaf"].Checked = app.trickLoafEnabled;
+            checks["trickSpin"].Checked = app.trickSpinEnabled;
+            checks["trickYawn"].Checked = app.trickYawnEnabled;
+            checks["trickBunny"].Checked = app.trickBunnyEnabled;
             checks["sleepEnabled"].Checked = app.sleepEnabled;
             checks["circleEnabled"].Checked = app.circleEnabled;
             checks["dragEnabled"].Checked = app.dragEnabled;

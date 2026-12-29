@@ -110,6 +110,66 @@
       "ndirs": 4,
       "loop": false,
       "duration": 2.8
+    },
+    "scratchFront": {
+      "count": 20,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.4
+    },
+    "scratchBack": {
+      "count": 20,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.6
+    },
+    "leap": {
+      "count": 24,
+      "ndirs": 8,
+      "loop": false,
+      "duration": 1.45
+    },
+    "pounce": {
+      "count": 24,
+      "ndirs": 8,
+      "loop": false,
+      "duration": 2.2
+    },
+    "faceWash": {
+      "count": 24,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.8
+    },
+    "loaf": {
+      "count": 24,
+      "ndirs": 4,
+      "loop": true,
+      "duration": 3.6
+    },
+    "yawnStretch": {
+      "count": 24,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.6
+    },
+    "bunnyKick": {
+      "count": 24,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.5
+    },
+    "purr360": {
+      "count": 24,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 2.6
+    },
+    "spinFall": {
+      "count": 36,
+      "ndirs": 4,
+      "loop": false,
+      "duration": 3.6
     }
   }
 }

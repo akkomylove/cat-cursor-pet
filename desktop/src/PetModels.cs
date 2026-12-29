@@ -45,7 +45,17 @@ internal static class Clips
         { "roll",    new ClipDef("roll",    20, 2.6,  false, 4, 1.0, "sit") },
         { "bellyRub",new ClipDef("bellyRub",20, 2.8,  false, 4, 1.0, "sit") },
         { "tailWag", new ClipDef("tailWag", 20, 2.4,  false, 4, 1.0, "sit") },
-        { "eat",     new ClipDef("eat",     20, 2.8,  false, 4, 1.0, "sit") }
+        { "eat",     new ClipDef("eat",     20, 2.8,  false, 4, 1.0, "sit") },
+        { "scratchFront", new ClipDef("scratchFront", 20, 2.4, false, 4, 1.0, "sit") },
+        { "scratchBack",  new ClipDef("scratchBack",  20, 2.6, false, 4, 1.0, "sit") },
+        { "leap",         new ClipDef("leap",         24, 1.45, false, 8, 1.0, "walk") },
+        { "pounce",       new ClipDef("pounce",       24, 2.2,  false, 8, 1.0, "sit") },
+        { "faceWash",     new ClipDef("faceWash",     24, 2.8,  false, 4, 1.0, "sit") },
+        { "loaf",         new ClipDef("loaf",         24, 3.6,  true,  4, 1.0, null) },
+        { "yawnStretch",  new ClipDef("yawnStretch",  24, 2.6,  false, 4, 1.0, "sit") },
+        { "bunnyKick",    new ClipDef("bunnyKick",    24, 2.5,  false, 4, 1.0, "sit") },
+        { "purr360",      new ClipDef("purr360",      24, 2.6,  false, 4, 1.0, "sit") },
+        { "spinFall",     new ClipDef("spinFall",     36, 3.6,  false, 4, 1.0, "sit") }
     };
 }
 
