@@ -21,7 +21,16 @@ THIRD-PARTY INSPIRATION & ASSET ATTRIBUTION
      customization only. For commercial use, please obtain permission from
      the original creator and support the official Cat Cursor product.
 
-3. Non-Affiliation
+3. Original Action Sound Samples
+   - Files in `desktop/sounds/` named `meow1.wav`..`meow4.wav`, `mew1.wav`,
+     `mew2.wav`, `pat.wav`, `pats.wav`, `fall.wav`, `purr.wav` and `roll.wav`
+     are extracted or synthesized (purr/roll offline mix per original parameters)
+     from the embedded audio assets of the original Cat Cursor project.
+   - Copyright in the original cat vocalizations and sound samples belongs to
+     the original creator, Bitan Paul, and is NOT covered by the MIT license.
+   - Provided strictly for non-commercial learning and personal use.
+
+4. Non-Affiliation
    - This is an unofficial, community-made Windows desktop implementation.
    - It is not affiliated with, endorsed by, or sponsored by Bitan Paul or
      the official Cat Cursor product.

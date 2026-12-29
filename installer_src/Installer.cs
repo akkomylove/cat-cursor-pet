@@ -137,6 +137,7 @@ internal class InstallerForm : Form
     public InstallerForm()
     {
         Text = "Cat Cursor 小猫光标 安装程序";
+        try { this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;

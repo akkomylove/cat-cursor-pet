@@ -51,6 +51,7 @@ internal static class UiStyle
 internal class ModernCard : Panel
 {
     public string Title = "";
+    public bool Borderless = false;
     public bool ShowTitle { get { return !string.IsNullOrEmpty(Title); } }
     public ModernCard()
     {
@@ -60,16 +61,27 @@ internal class ModernCard : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        Color outer = Parent != null ? Parent.BackColor : UiStyle.WindowBg;
+        Color outer = Borderless ? GroundTheme.Ground : (Parent != null ? Parent.BackColor : UiStyle.WindowBg);
         using (SolidBrush ob = new SolidBrush(outer)) e.Graphics.FillRectangle(ob, ClientRectangle);
-        Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
-        using (GraphicsPath gp = UiStyle.RoundPath(r, 14))
+        if (!Borderless)
         {
-            using (SolidBrush b = new SolidBrush(Color.White)) e.Graphics.FillPath(b, gp);
-            using (Pen p = new Pen(UiStyle.Line, 1f)) e.Graphics.DrawPath(p, gp);
+            Rectangle r = new Rectangle(1, 1, Width - 3, Height - 3);
+            using (GraphicsPath gp = UiStyle.RoundPath(r, 14))
+            {
+                using (SolidBrush b = new SolidBrush(Color.White)) e.Graphics.FillPath(b, gp);
+                using (Pen p = new Pen(UiStyle.Line, 1f)) e.Graphics.DrawPath(p, gp);
+            }
         }
         if (!string.IsNullOrEmpty(Title))
-            TextRenderer.DrawText(e.Graphics, Title, UiStyle.FH, new Rectangle(26, 14, Width - 52, 30), UiStyle.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        {
+            if (Borderless)
+            {
+                using (Font tf = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold))
+                    TextRenderer.DrawText(e.Graphics, Title, tf, new Rectangle(10, 9, Math.Max(20, Width - 84), 26), UiStyle.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+            else
+                TextRenderer.DrawText(e.Graphics, Title, UiStyle.FH, new Rectangle(26, 14, Width - 52, 30), UiStyle.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
         base.OnPaint(e);
     }
 }
@@ -214,8 +226,9 @@ internal class SegmentedControl : Control
     {
         if (items == null || items.Length == 0) return -1;
         int n = items.Length;
-        int segW = (Width - 8) / n;
-        int i = (x - 4) / Math.Max(1, segW);
+        int pad = 3;
+        int segW = (Width - pad * 2) / n;
+        int i = (x - pad) / Math.Max(1, segW);
         if (i < 0 || i >= n) return -1;
         return i;
     }
@@ -226,30 +239,37 @@ internal class SegmentedControl : Control
         Color parentBg = Parent != null ? Parent.BackColor : UiStyle.WindowBg;
         using (SolidBrush pb = new SolidBrush(parentBg)) e.Graphics.FillRectangle(pb, ClientRectangle);
         Rectangle track = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (GraphicsPath tp = UiStyle.RoundPath(track, 11))
-        using (SolidBrush tb = new SolidBrush(UiStyle.TrackBg)) e.Graphics.FillPath(tb, tp);
+        int rad = Math.Max(4, track.Height / 2);
+        using (GraphicsPath tp = UiStyle.RoundPath(track, rad))
+        {
+            using (SolidBrush tb = new SolidBrush(Color.FromArgb(221, 221, 218))) e.Graphics.FillPath(tb, tp);
+            using (Pen bp = new Pen(Color.FromArgb(206, 206, 203), 1f)) e.Graphics.DrawPath(bp, tp);
+        }
         if (items == null || items.Length == 0) return;
         int n = items.Length;
-        int innerW = Width - 8;
-        int segW = innerW / n;
+        int pad = 3;
+        int innerW = Width - pad * 2;
+        int segW = Math.Max(1, innerW / n);
         for (int i = 0; i < n; i++)
         {
-            Rectangle r = new Rectangle(4 + i * segW, 4, segW, Height - 8);
+            Rectangle r = new Rectangle(pad + i * segW, pad, segW, Math.Max(10, Height - pad * 2));
             if (i == sel)
             {
-                using (GraphicsPath sp = UiStyle.RoundPath(new Rectangle(r.Left, r.Top + 1, r.Width - 1, r.Height - 1), 8))
-                using (SolidBrush sh = new SolidBrush(Color.FromArgb(24, 20, 20, 30))) e.Graphics.FillPath(sh, sp);
-                using (GraphicsPath wp = UiStyle.RoundPath(new Rectangle(r.Left, r.Top, r.Width - 1, r.Height - 1), 8))
+                using (GraphicsPath sp = UiStyle.RoundPath(new Rectangle(r.Left, r.Top + 1, r.Width - 1, r.Height - 1), r.Height / 2))
+                using (SolidBrush sh = new SolidBrush(Color.FromArgb(26, 20, 20, 30))) e.Graphics.FillPath(sh, sp);
+                using (GraphicsPath wp = UiStyle.RoundPath(new Rectangle(r.Left, r.Top, r.Width - 1, r.Height - 1), r.Height / 2))
                 using (SolidBrush wb = new SolidBrush(Color.White)) e.Graphics.FillPath(wb, wp);
             }
             else if (i == hoverIdx)
             {
-                using (GraphicsPath hp = UiStyle.RoundPath(new Rectangle(r.Left, r.Top, r.Width - 1, r.Height - 1), 8))
-                using (SolidBrush hb = new SolidBrush(Color.FromArgb(160, 216, 219, 226))) e.Graphics.FillPath(hb, hp);
+                using (GraphicsPath hp = UiStyle.RoundPath(r, r.Height / 2))
+                using (SolidBrush hb = new SolidBrush(Color.FromArgb(80, 255, 255, 255))) e.Graphics.FillPath(hb, hp);
             }
-            using (Font f = new Font("Microsoft YaHei UI", Font.Size == 0 ? 8.5f : (Font.Size >= 9f ? 9f : 8.5f), i == sel ? FontStyle.Bold : FontStyle.Regular))
-                TextRenderer.DrawText(e.Graphics, items[i], f, new Rectangle(r.Left, r.Top, r.Width - 1, r.Height - 1),
-                    i == sel ? UiStyle.Ink : UiStyle.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            float fpt = Font.Size > 0 ? Font.Size : 9.5f;
+            using (Font f = new Font("Microsoft YaHei UI", fpt, i == sel ? FontStyle.Bold : FontStyle.Regular))
+                TextRenderer.DrawText(e.Graphics, items[i], f, new Rectangle(r.Left, r.Top, r.Width, r.Height),
+                    i == sel ? Color.FromArgb(28, 28, 32) : Color.FromArgb(94, 94, 100),
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
         }
     }
 }
@@ -550,8 +570,8 @@ internal class StageBox : Panel
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
         e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        using (Brush b = new SolidBrush(Color.FromArgb(238, 239, 242)))
-            e.Graphics.FillPath(b, UiStyle.RoundPath(new Rectangle(0, 0, Width, Height), 14));
+        using (Brush b = new SolidBrush(GroundTheme.Ground))
+            e.Graphics.FillRectangle(b, new Rectangle(0, 0, Width, Height));
         if (PaintStage != null) PaintStage(e.Graphics, ClientRectangle);
     }
 }
@@ -559,6 +579,10 @@ internal class StageBox : Panel
 internal class SettingsForm : Form
 {
     private readonly PetAppContext app;
+    private YarnBallButton ballMenuBtn;
+    private YarnDirRail dirRail;
+    private OriginalMovesDock origDock;
+    private int categoryIndex = -1;
     private SegmentedControl navSeg, modeSeg;
     private Panel[] pages;
     private bool syncing = false;
@@ -669,9 +693,10 @@ internal class SettingsForm : Form
         app = appCtx;
         AutoScaleMode = AutoScaleMode.None;
         using (Graphics dg = CreateGraphics()) dpiScale = Math.Max(0.75f, dg.DpiX / 96f);
-        BackColor = UiStyle.WindowBg;
+        BackColor = GroundTheme.Ground;
         Font = UiStyle.FBody;
         Text = "Cat Cursor 设置";
+        try { Icon = AppIcon.Load(); } catch { }
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = true;
         StartPosition = FormStartPosition.Manual;
@@ -690,6 +715,7 @@ internal class SettingsForm : Form
         BuildPages();
         BuildPreviewPanel();
         BuildBottomBar();
+        previewCard.Borderless = true; previewCard.Title = ""; previewCard.BackColor = GroundTheme.Ground;
         built = true;
         PerformFullRelayout();
         SyncFromApp();
@@ -778,9 +804,17 @@ internal class SettingsForm : Form
         else if (key == "petHudEnabled") app.petHudEnabled = val;
         else if (key == "portalEnabled") app.SetPortalEnabledState(val);
         else if (key == "portalSound") app.SetPortalSoundEnabledState(val);
+        else if (key == "soundEnabled") app.soundEnabled = val;
+        else if (key == "trigLeftClick") app.trigLeftClick = val;
+        else if (key == "trigRightClick") app.trigRightClick = val;
+        else if (key == "trigMiddleClick") app.trigMiddleClick = val;
+        else if (key == "trigScroll") app.trigScroll = val;
+        else if (key == "trigVolume") app.trigVolume = val;
+        else if (key == "trigGentleShake") app.trigGentleShake = val;
+        else if (key == "trigHardShake") app.trigHardShake = val;
         AfterAnyChange();
         if (key == "dotEnabled" || key == "catVisible") RefreshControlsLight();
-        if (key == "petSystemEnabled") { ApplyPetSystemVisuals(); RefreshPetStatsOnly(); if (stage != null) stage.Invalidate(); }
+        if (key == "petSystemEnabled") { ApplyPetSystemVisuals(); RefreshPetStatsOnly(); LayoutPreviewCard(); if (stage != null) stage.Invalidate(); }
     }
 
     private string FormatVal(double v, string unit)
@@ -800,7 +834,8 @@ internal class SettingsForm : Form
     {
         ModernCard card = new ModernCard();
         card.Title = title;
-        card.BackColor = UiStyle.WindowBg;
+        card.Borderless = true;
+        card.BackColor = GroundTheme.Ground;
         CardModel cm = new CardModel();
         cm.Card = card;
         cm.GuideSection = guideSection;
@@ -828,7 +863,7 @@ internal class SettingsForm : Form
         pm.Panel.Controls.Add(b.Card);
         pm.Blocks.Add(delegate(int x, int y, int w)
         {
-            int pairMinW = S(660), gap = S(20);
+            int pairMinW = S(590), gap = S(20);
             if (w >= pairMinW)
             {
                 int hw = (w - gap) / 2;
@@ -848,9 +883,9 @@ internal class SettingsForm : Form
 
     private int LayoutCard(CardModel cm, int x, int y, int w, int minH)
     {
-        int padX = S(24);
-        int topY = cm.Card.ShowTitle ? S(54) : S(20);
-        int bottomPad = S(22);
+        int padX = cm.Card.Borderless ? S(10) : S(24);
+        int topY = cm.Card.ShowTitle ? (cm.Card.Borderless ? S(44) : S(54)) : (cm.Card.Borderless ? S(8) : S(20));
+        int bottomPad = cm.Card.Borderless ? S(12) : S(22);
         int gapY = S(12);
         int innerW = Math.Max(80, w - 2 * padX);
         int cy = topY;
@@ -864,8 +899,8 @@ internal class SettingsForm : Form
         cm.Card.SetBounds(x, y, w, h);
         if (cm.GuideLink != null)
         {
-            cm.GuideLink.SetBounds(w - padX - S(64), S(13), S(64), S(28));
-            cm.GuideLink.Visible = cm.GuideSection >= 0;
+            cm.GuideLink.SetBounds(Math.Max(padX, w - padX - S(60)), S(10), S(60), S(26));
+            cm.GuideLink.Visible = (cm.GuideSection >= 0 && w >= S(120));
         }
         return h;
     }
@@ -899,12 +934,13 @@ internal class SettingsForm : Form
         tip.SetToolTip(l2, tip2); tip.SetToolTip(s2, tip2);
         cm.Rows.Add(delegate(int x, int y, int w)
         {
-            if (w >= S(430))
+            int needW = TextRenderer.MeasureText(t1, l1.Font).Width + TextRenderer.MeasureText(t2, l2.Font).Width + S(160);
+            if (w >= Math.Max(S(300), needW))
             {
-                int cw = (w - S(24)) / 2;
-                l1.SetBounds(x, y, cw - S(48), S(34)); s1.SetBounds(x + cw - S(40), y + S(6), S(40), S(22));
-                int x2 = x + cw + S(24);
-                l2.SetBounds(x2, y, cw - S(48), S(34)); s2.SetBounds(x2 + cw - S(40), y + S(6), S(40), S(22));
+                int cw = (w - S(20)) / 2;
+                l1.SetBounds(x, y, cw - S(46), S(34)); s1.SetBounds(x + cw - S(40), y + S(6), S(40), S(22));
+                int x2 = x + cw + S(20);
+                l2.SetBounds(x2, y, cw - S(46), S(34)); s2.SetBounds(x2 + cw - S(40), y + S(6), S(40), S(22));
                 return S(34);
             }
             l1.SetBounds(x, y, w - S(48), S(34)); s1.SetBounds(x + w - S(40), y + S(6), S(40), S(22));
@@ -1071,7 +1107,7 @@ internal class SettingsForm : Form
                 checks[tk] = tg;
             }
             string clipKey = ts.PreviewClip;
-            RoundButton bp = MakeBtn(classicStyle ? "右侧预览" : "预览", false, UiStyle.TonalBg, false, delegate { SelectActionPreview(clipKey); }, "在右侧预览舞台循环播放");
+            RoundButton bp = MakeBtn(classicStyle ? "预览一下" : "预览", false, UiStyle.TonalBg, false, delegate { SelectActionPreview(clipKey); }, "在预览一下舞台循环播放");
             RoundButton bd = MakeBtn("桌面演示", false, UiStyle.AccentSoft, true, delegate { app.RequestDesktopClipPublic(clipKey); }, "让桌面上的小猫立刻演一下");
             ts.Box.Controls.Add(bp); ts.Box.Controls.Add(bd);
             ts.Box.Tag = new object[] { lt, ls, tg, bp, bd };
@@ -1113,7 +1149,7 @@ internal class SettingsForm : Form
     private void BuildHeader()
     {
         headerPanel = new Panel();
-        headerPanel.BackColor = UiStyle.WindowBg;
+        headerPanel.BackColor = GroundTheme.Ground;
         Controls.Add(headerPanel);
 
         iconThumb = MakeCatThumb("white", 64);
@@ -1128,19 +1164,28 @@ internal class SettingsForm : Form
         lblHeaderSub = MakeLabel(headerPanel, "实时生效 · 自动保存", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 300, 24, ContentAlignment.MiddleLeft);
 
         btnGuideTop = MakeBtn("使用指南", false, UiStyle.AccentSoft, true, delegate { OpenGuide(CurrentPageGuideSection()); }, "查看快捷键、彩蛋与联动玩法完整指南");
-        btnGuideTop.Font = SF(9f, FontStyle.Bold);
-        btnGuideTop.Font = SF(9f, FontStyle.Bold);
+        btnGuideTop.Font = SF(9f, FontStyle.Regular);
+            btnGuideTop.CustomBack = Color.FromArgb(246, 246, 244);
+        btnGuideTop.Font = SF(9f, FontStyle.Regular);
+            btnGuideTop.CustomBack = Color.FromArgb(246, 246, 244);
         headerPanel.Controls.Add(btnGuideTop);
 
         navSeg = new SegmentedControl(new string[] { "手感", "外观", "动作习惯", "动作库", "毛线球", "拖拽", "电子宠物" });
         navSeg.Font = SF(9f, FontStyle.Regular);
         navSeg.SelectedIndexChanged += delegate { if (!syncing) SetPageIndex(navSeg.SelectedIndex); };
         headerPanel.Controls.Add(navSeg);
+
+        ballMenuBtn = new YarnBallButton();
+        ballMenuBtn.SetYarnDir(Path.Combine(app.framesDir, "common"));
+        ballMenuBtn.OpenState = false;
+        tip.SetToolTip(ballMenuBtn, "毛线球目录：点开或收起左侧设置门类");
+        ballMenuBtn.Click += delegate { ToggleDirRail(); };
+        headerPanel.Controls.Add(ballMenuBtn);
     }
 
     private int CurrentPageGuideSection()
     {
-        int idx = navSeg != null ? navSeg.SelectedIndex : 0;
+        int idx = categoryIndex >= 0 ? categoryIndex : (navSeg != null ? navSeg.SelectedIndex : 0);
         switch (idx)
         {
             case 0: return 0;
@@ -1185,7 +1230,7 @@ internal class SettingsForm : Form
     private void BuildPages()
     {
         hostPanel = new Panel();
-        hostPanel.BackColor = UiStyle.WindowBg;
+        hostPanel.BackColor = GroundTheme.Ground;
         Controls.Add(hostPanel);
 
         pages = new Panel[7];
@@ -1193,7 +1238,7 @@ internal class SettingsForm : Form
         for (int i = 0; i < 7; i++)
         {
             Panel p = new Panel();
-            p.BackColor = UiStyle.WindowBg;
+            p.BackColor = GroundTheme.Ground;
             p.AutoScroll = true;
             p.AutoScrollMargin = new Size(0, S(20));
             p.Visible = false;
@@ -1211,14 +1256,29 @@ internal class SettingsForm : Form
         BuildDragPage(pageModels[5]);
         BuildBioPetPage(pageModels[6]);
 
-        pages[0].Visible = true;
-        navSeg.SelectedIndex = 0;
+        foreach (Panel pg in pages) pg.Visible = false;
+        hostPanel.Visible = false;
+        categoryIndex = -1;
+
+        dirRail = new YarnDirRail();
+        dirRail.RailOpen = false;
+        dirRail.SnapOpen(false);
+        dirRail.SelectedIndex = -1;
+        dirRail.Visible = false;
+        Controls.Add(dirRail);
+        dirRail.ItemClicked += delegate(int idx) { OnRailItemClicked(idx); };
     }
 
     private void SetPageIndex(int idx)
     {
         if (pages == null || idx < 0 || idx >= pages.Length) return;
-        for (int i = 0; i < pages.Length; i++) pages[i].Visible = (i == idx);
+        categoryIndex = idx;
+        if (dirRail != null)
+        {
+            dirRail.SelectedIndex = idx;
+            if (!dirRail.RailOpen) dirRail.RailOpen = true;
+        }
+        if (ballMenuBtn != null) ballMenuBtn.OpenState = dirRail != null && dirRail.RailOpen;
         if (navSeg != null && navSeg.SelectedIndex != idx)
         {
             syncing = true;
@@ -1226,6 +1286,70 @@ internal class SettingsForm : Form
             syncing = false;
         }
         PerformFullRelayout();
+    }
+
+    private void ToggleDirRail()
+    {
+        if (dirRail == null) return;
+        dirRail.RailOpen = !dirRail.RailOpen;
+        if (ballMenuBtn != null) ballMenuBtn.OpenState = dirRail.RailOpen;
+        PerformFullRelayout();
+    }
+
+    private void OnRailItemClicked(int idx)
+    {
+        if (idx == -1)
+        {
+            categoryIndex = -1;
+            if (dirRail != null) dirRail.SelectedIndex = -1;
+            SetPreviewMode(0);
+            PerformFullRelayout();
+            return;
+        }
+        if (idx < 0 || idx >= pages.Length) return;
+        SetPageIndex(idx);
+        if (idx == 3) SelectActionPreview("bellyRub");
+        else if (idx == 1) SetPreviewMode(0);
+        else SetPreviewMode(NaturalPreviewModeFor(idx));
+    }
+
+    private int NaturalPreviewModeFor(int catIdx)
+    {
+        switch (catIdx)
+        {
+            case 0: return 1; // 跟手手感
+            case 4: return 2; // 毛线球
+            case 5: return 3; // 拖拽
+            case 6: return 4; // 电子宠物
+            default: return 0; // 外观皮肤 / 原版动作 / 趣味动作
+        }
+    }
+
+    internal void TestSetPurePreview(bool openRail)
+    {
+        categoryIndex = -1;
+        if (dirRail != null)
+        {
+            dirRail.SelectedIndex = -1;
+            dirRail.RailOpen = openRail;
+            dirRail.SnapOpen(openRail);
+        }
+        if (ballMenuBtn != null) ballMenuBtn.OpenState = openRail;
+        SetPreviewMode(0);
+        PerformFullRelayout();
+        Refresh();
+    }
+
+    private void OnOrigDockClicked(string mid)
+    {
+        string clip = "idle";
+        foreach (OriginalMovesDock.MoveItem mi in OriginalMovesDock.Moves)
+            if (mi.Id == mid) { clip = mi.Clip; break; }
+        SelectActionPreview(clip);
+        if (curAct != clip) curAct = clip;
+        actClock = 0; playing = true; UpdatePlayBtn();
+        if (stage != null) stage.Invalidate();
+        try { app.ExecuteOrigMoveDesktop(mid); } catch { }
     }
 
     // ---------------- Pages (concise <=10-char labels; details in Guide & tooltips) ----------------
@@ -1249,13 +1373,13 @@ internal class SettingsForm : Form
         AddSliderTo(c1, "gainScale", "跟手灵敏度", 30, 250, "×", 100, delegate(double v) { app.followGainScale = v; }, "反应快慢：数值越大越紧贴鼠标，越小越松弛");
         AddSliderTo(c1, "smoothTau", "加减速柔和", 50, 300, "×", 100, delegate(double v) { app.smoothTauScale = v; }, "加减速惯性：越大越顺滑不急冲，越小越干脆");
         AddSliderTo(c1, "runSpeed", "奔跑触发", 250, 1200, "px/s", 1, delegate(double v) { app.runTriggerSpeed = v; }, "移动速度超过此值时，从走路切换为奔跑姿态");
-        AddFull(pm, c1);
 
         CardModel c2 = NewCard("打字躲避", 0);
         AddToggleTo(c2, "awayEnabled", "打字自动躲开", "敲键盘时自动躲去屏幕底角自娱自乐，点鼠标或停打一会儿后回来", true);
         AddDualSliderTo(c2, "awaySpeed", "躲避速度", 150, 900, "px/s", 1, delegate(double v) { app.awaySpeedBase = v; }, "躲去屏幕底角时跑过去的速度",
             "awayReturnSec", "返回等待", 10, 80, "s", 10, delegate(double v) { app.awayReturnSec = v; }, "停打后等待多少秒自动跑回鼠标身边");
-        AddFull(pm, c2);
+    
+        AddPair(pm, c1, c2);
     }
 
     private void RefreshPresetSlidersUI()
@@ -1300,7 +1424,6 @@ internal class SettingsForm : Form
         RoundButton p2 = MakeBtn("推荐 380", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(380); SetSliderAndLabel("petSize", 380, "px", 1); AfterAnyChange(); }, "380 px 推荐尺寸");
         RoundButton p3 = MakeBtn("原版 460", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(460); SetSliderAndLabel("petSize", 460, "px", 1); AfterAnyChange(); }, "460 px 原版展示尺寸");
         AddButtonsRowTo(c1, 34, p1, p2, p3);
-        AddFull(pm, c1);
 
         CardModel c2 = NewCard("传送门换肤彩蛋", 4);
         AddToggleTo(c2, "portalEnabled", "传送门出场", "换肤时从传送门走出新猫，与旧猫打架后再离开", false);
@@ -1312,7 +1435,6 @@ internal class SettingsForm : Form
         }, "在桌面上立刻演示一场完整的传送门换肤彩蛋");
         RoundButton bBark = MakeBtn("试听老吴", false, UiStyle.TonalBg, false, delegate { app.PlayLaowuPreviewPublic(); }, "单独试听一声素材猫叫（不影响桌面小猫）");
         AddButtonsRowTo(c2, 36, bDemoPortal, bBark);
-        AddFull(pm, c2);
 
         CardModel c3 = NewCard("小圆点光标", 0);
         AddToggleTo(c3, "dotEnabled", "小圆点光标", "用柔和的小白圆点替换系统默认箭头，退出自动还原", false);
@@ -1364,10 +1486,12 @@ internal class SettingsForm : Form
         NiceSlider ds = new NiceSlider();
         ds.Minimum = 10; ds.Maximum = 28;
         cmRegisterDotSize(c3, ds);
-        AddFull(pm, c3);
 
         CardModel c4 = NewCard("桌面显示", 0);
         AddTogglePairTo(c4, "catVisible", "桌面显示小猫", "临时隐藏桌面上的小猫，托盘可恢复", "autoStart", "开机自启", "登录 Windows 后自动启动小猫");
+    
+        AddFull(pm, c1);
+        AddPair(pm, c3, c2);
         AddFull(pm, c4);
     }
 
@@ -1402,7 +1526,6 @@ internal class SettingsForm : Form
         AddDualSliderTo(c1, "idleToSit", "待机坐下", 20, 200, "秒", 10, delegate(double v) { app.idleToSitSec = v; }, "鼠标长时间不动时过渡到坐下的等待秒数",
             "sitToLie", "坐下躺下", 30, 300, "秒", 10, delegate(double v) { app.sitToLieSec = v; }, "坐下后多久躺下放松（开启打瞌睡后接着睡）");
         AddSliderTo(c1, "trickSec", "卖萌间隔", 10, 90, "秒", 1, delegate(double v) { app.randomTrickSec = v; }, "空闲时偶尔伸懒腰或喵一声的时间间隔");
-        AddFull(pm, c1);
 
         CardModel c2 = NewCard("点击与随机小动作", 1);
         AddToggleTo(c2, "clickPaw", "点击拍爪", "鼠标左键或右键点击时，小猫朝光标方向拍爪回应", false);
@@ -1413,11 +1536,37 @@ internal class SettingsForm : Form
             if (!syncing && cbLeftMode.SelectedIndex >= 0) { app.leftClickMode = cbLeftMode.SelectedIndex; AfterAnyChange(); }
         };
         c2.Card.Controls.Add(cbLeftMode);
-        AddDropdownRowTo(c2, "左键动作", cbLeftMode);
+        
         AddTogglePairTo(c2, "randomTrick", "随机卖萌", "空闲时按随机间隔做小动作", "sleepEnabled", "打瞌睡", "躺下后允许闭眼打瞌睡");
         AddTogglePairTo(c2, "trickStretch", "允许伸懒腰", "空闲卖萌池包含伸懒腰动作", "trickMeow", "允许喵叫", "空闲卖萌池包含张嘴喵叫");
-        AddFull(pm, c2);
+
+        CardModel dockCard = NewCard("", -1);
+        origDock = new OriginalMovesDock();
+        origDock.SetSource(app.framesDir, app.coat);
+        origDock.MoveClicked += delegate(string mid) { OnOrigDockClicked(mid); };
+        tip.SetToolTip(origDock, "原版官网底部 11 个动作：点击图标立即在桌面和预览画幕演示；下方开关控制日常触发");
+        dockCard.Card.Controls.Add(origDock);
+        dockCard.Rows.Add(delegate(int x, int y, int w)
+        {
+            origDock.SetBounds(x, y, w, S(152));
+            return S(156);
+        });
+
+        CardModel cTrigA = NewCard("原版触发", 1);
+        AddTogglePairTo(cTrigA, "trigLeftClick", "左键拍爪", "鼠标左键点击时小猫拍左爪回应（不拦截正常点击）", "trigRightClick", "右键拍爪", "鼠标右键点击时小猫拍右爪回应（不拦截右键菜单）");
+        AddTogglePairTo(cTrigA, "trigMiddleClick", "中键拍爪", "鼠标中键点击时小猫双爪同拍回应", "trigScroll", "滚轮翻滚", "滚动鼠标滚轮时小猫原地翻滚（原版 0.64s 速度）");
+        AddTogglePairTo(cTrigA, "trigVolume", "音量喵叫", "调节电脑系统音量时小猫喵叫并弹出原版胶囊音量条", "soundEnabled", "动作音效", "开启或关闭喵叫、拍爪、呼噜、翻滚、摔倒等原版音效");
+
+        CardModel cTrigB = NewCard("摇晃与左键", 1);
+        AddTogglePairTo(cTrigB, "trigGentleShake", "轻晃呼噜", "鼠标左右轻晃时小猫开心转圈呼噜", "trigHardShake", "猛晃摔倒", "快速来回猛晃鼠标时小猫转晕摔倒（原版动作与音效）");
+        cTrigB.Card.Controls.Add(cbLeftMode);
+        AddDropdownRowTo(cTrigB, "左键动作", cbLeftMode);
+
+        AddFull(pm, dockCard);
+        AddPair(pm, cTrigA, cTrigB);
+        AddPair(pm, c1, c2);
     }
+
 
     private void BuildFunActionPage(PageModel pm)
     {
@@ -1428,7 +1577,6 @@ internal class SettingsForm : Form
         classic.Add(new TileSpec { Title = "坐着甩尾", Sub = "翘尾轻摆", PreviewClip = "tailWag", HasToggle = false });
         classic.Add(new TileSpec { Title = "低头干饭", Sub = "吃粮埋脸", PreviewClip = "eat", HasToggle = false });
         AddTileGridTo(c1, classic, true);
-        AddFull(pm, c1);
 
         CardModel cNew = NewCard("萌宠动作库", 1);
         List<TileSpec> news = new List<TileSpec>();
@@ -1466,7 +1614,6 @@ internal class SettingsForm : Form
             segScratchMode.SetBounds(x, y + 28, Math.Min(w, 250), 32);
             return 60;
         });
-        AddFull(pm, cNew);
 
         CardModel c2 = NewCard("随机池与触发参数", 1);
         AddTogglePairTo(c2, "trickRoll", "随机打滚", "空闲随机卖萌池包含打滚", "trickTail", "随机甩尾", "空闲随机卖萌池包含甩尾巴");
@@ -1475,6 +1622,9 @@ internal class SettingsForm : Form
         AddDualSliderTo(c2, "leapMinDist", "远跳距离", 250, 1000, "px", 1, delegate(double v) { app.leapMinDist = v; }, "小猫离鼠标超过这个距离才可能起跳找你",
             "leapProb", "远跳概率", 0, 100, "%", 1, delegate(double v) { app.leapProb = v / 100.0; }, "每次达到远跳距离条件时，实际触发远跳的概率");
         AddSliderTo(c2, "loafStillSec", "面包猫等待", 6, 30, "秒", 1, delegate(double v) { app.loafStillSec = v; }, "鼠标静止且小猫坐着超过此时长就揣手变面包猫");
+    
+        AddFull(pm, c1);
+        AddFull(pm, cNew);
         AddFull(pm, c2);
     }
 
@@ -1490,7 +1640,6 @@ internal class SettingsForm : Form
         }, "在小猫身边立刻放一个毛线球");
         RoundButton bRecall = MakeBtn("收回毛线球", false, UiStyle.TonalBg, false, delegate { app.ExitYarnModePublic(true); }, "收回毛线球并恢复跟手");
         AddButtonsRowTo(c1, 36, bSummon, bRecall);
-        AddFull(pm, c1);
 
         CardModel c2 = NewCard("一句话速览", 2);
         AddInfoGridTo(c2, new string[,] {
@@ -1502,7 +1651,8 @@ internal class SettingsForm : Form
         {
             OpenGuide(2);
         });
-        AddFull(pm, c2);
+    
+        AddPair(pm, c1, c2);
     }
 
     private void AddInfoGridTo(CardModel cm, string[,] items, Action<int> onFourthClick)
@@ -1547,8 +1697,8 @@ internal class SettingsForm : Form
     private void BuildDragPage(PageModel pm)
     {
         CardModel c1 = NewCard("抓起与松手", 3);
-        AddToggleTo(c1, "dragEnabled", "按住猫头拖拽", "鼠标移到小猫头上按住左键即可拎起拖拽；轻点一下头会喵一声", true);
-        AddToggleTo(c1, "dragHintCursor", "悬停手型提示", "鼠标移到小猫头上变成手型提示可拎起（不画虚线圆圈）", true);
+        AddToggleTo(c1, "dragEnabled", "驻地抓头拖拽", "只在 Ctrl+Shift+左键 放毛线球后的驻地玩耍中生效：光标移到猫头上出现小手掌图标后，按住左键即可拎起；平时跟随鼠标不触发", true);
+        AddToggleTo(c1, "dragHintCursor", "手势小图标", "驻地玩耍悬停猫头时，在光标旁显示纯手势小图标（无文字、不画虚线圈）；移开自动消失", true);
         cbDragRelease = new ModernDropdown();
         cbDragRelease.Items.AddRange(new string[] { "歇一会儿再追鼠标", "立即追上鼠标", "原地留守" });
         cbDragRelease.SelectedIndexChanged += delegate
@@ -1559,20 +1709,22 @@ internal class SettingsForm : Form
         AddDropdownRowTo(c1, "松手后行为", cbDragRelease);
         AddDualSliderTo(c1, "dragSwingScale", "摇晃幅度", 30, 200, "×", 100, delegate(double v) { app.dragSwingScale = v; }, "拖动时小猫随速度甩动摆动的幅度倍率",
             "dragHoldSec", "停留时间", 5, 80, "s", 10, delegate(double v) { app.dragHoldSec = v; }, "选择「歇一会儿再追鼠标」时原地停留的秒数");
-        AddFull(pm, c1);
 
-        CardModel c2 = NewCard("马上体验", 3);
-        RoundButton bDemo = MakeBtn("桌面拎起演示", false, UiStyle.AccentSoft, true, delegate { app.StartDragDemoPublic(); }, "在桌面上自动演示把小猫拎起来晃一晃再放下");
-        RoundButton bStageDemo = MakeBtn("舞台里拖一拖", false, UiStyle.TonalBg, false, delegate { SetPreviewMode(3); }, "切换到右侧拖拽预览舞台，用鼠标按住猫头拖动");
-        AddButtonsRowTo(c2, 38, bDemo, bStageDemo);
-        Label lHint = MakeLabel(c2.Card, "Ctrl+Shift 优先放球", SF(8f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 24, ContentAlignment.MiddleLeft);
-        tip.SetToolTip(lHint, "按住 Ctrl+Shift 再点左键仍然优先放毛线球，不会触发抓猫。");
+                CardModel c2 = NewCard("马上体验", 3);
+        RoundButton bSummon = MakeBtn("放球试拖拽", false, UiStyle.TonalBg, false, delegate { app.SummonYarnNowPublic(); }, "在桌面放出一个毛线球，等小猫过去驻地玩耍后，鼠标悬停它头上出现小手图标即可按住左键拎起");
+        RoundButton bDemo = MakeBtn("拎起演示", false, UiStyle.AccentSoft, true, delegate { app.StartDragDemoPublic(); }, "在桌面上自动演示把小猫拎起来晃一晃再放下");
+        AddButtonsRowTo(c2, 38, bSummon, bDemo);
+        RoundButton bStageDemo = MakeBtn("舞台里拖一拖", false, UiStyle.TonalBg, false, delegate { SetPreviewMode(3); }, "在上方实时预览画幕里用鼠标按住小猫拖动");
+        AddButtonsRowTo(c2, 36, bStageDemo);
+        Label lHint = MakeLabel(c2.Card, "先放球再拎猫", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 24, ContentAlignment.MiddleLeft);
+        tip.SetToolTip(lHint, "平时小猫跟手鼠标时不会触发抓头或定身；按 Ctrl+Shift+左键 放下毛线球让猫玩球后，把鼠标移到猫头上，出现小手掌图标即可按住左键拎起。毛线球周围一圈是保护区，方便你点球收回。按住毛线球拖动还能抛球玩，原地单击球收回。");
         c2.Rows.Add(delegate(int x, int y, int w)
         {
             lHint.SetBounds(x, y, w, S(26));
             return S(26);
         });
-        AddFull(pm, c2);
+    
+        AddPair(pm, c1, c2);
     }
 
     private void BuildBioPetPage(PageModel pm)
@@ -1585,7 +1737,6 @@ internal class SettingsForm : Form
             lblPetMasterHint.SetBounds(x, y, w, S(26));
             return S(26);
         });
-        AddFull(pm, c0);
 
         CardModel c1 = NewCard("作息与风格", 5);
         btnPetStyleApple = MakeBtn("苹果高级风", true, UiStyle.Accent, true, delegate { SetPetUiStyle(1); }, "毛玻璃质感、柔和状态牌（宠物 HUD 风格切换）");
@@ -1624,7 +1775,6 @@ internal class SettingsForm : Form
             app.bioSleepHour = (int)v; app.bioPreset = 2;
             if (cbBioPreset != null) cbBioPreset.SelectedIndex = 2;
         }, "晚上睡觉时间：24 点代表午夜 0 点，25 点代表凌晨 1 点，以此类推");
-        AddFull(pm, c1);
 
         CardModel c2 = NewCard("模拟时钟试玩", 5);
         string[] qNames = { "早餐", "午餐", "午睡", "夜晚" };
@@ -1664,7 +1814,6 @@ internal class SettingsForm : Form
             bBioNow.SetBounds(x, y + 60, Math.Min(w, 180), 34);
             return 98;
         });
-        AddFull(pm, c2);
 
         CardModel c3 = NewCard("养成与状态", 5);
         barHunger = MakeStatBar(UiStyle.Accent, "饱腹度");
@@ -1689,11 +1838,14 @@ internal class SettingsForm : Form
             lblBioStatus.SetBounds(x, y, w, S(26));
             return S(26);
         });
-        AddFull(pm, c3);
 
         petSubControls.Clear(); petSubLabels.Clear(); petSubLabelOrigColors.Clear();
         CollectPetSubControls(c1.Card); CollectPetSubControls(c2.Card); CollectPetSubControls(c3.Card);
         ApplyPetSystemVisuals();
+    
+        AddFull(pm, c0);
+        AddFull(pm, c1);
+        AddPair(pm, c2, c3);
     }
 
     private void CollectPetSubControls(Control root)
@@ -1833,9 +1985,9 @@ internal class SettingsForm : Form
         Controls.Add(previewCard);
 
         modeSeg = new SegmentedControl(new string[] { "动作", "跟手", "玩球", "拖拽", "宠物" });
-        modeSeg.Font = SF(9f, FontStyle.Regular);
+        modeSeg.Font = SF(9.5f, FontStyle.Regular);
         modeSeg.SelectedIndexChanged += delegate { if (!syncing) SetPreviewMode(modeSeg.SelectedIndex); };
-        previewCard.Controls.Add(modeSeg);
+        headerPanel.Controls.Add(modeSeg);
 
         stage = new StageBox();
         stage.PaintStage = RenderStageScaled;
@@ -1869,7 +2021,7 @@ internal class SettingsForm : Form
             else if (mode == 3) app.StartDragDemoPublic();
             else app.RequestDesktopClipPublic(curAct);
         }, "让桌面上的真小猫立刻演示当前预览的内容");
-        previewCard.Controls.Add(bDesktopActBtn);
+        headerPanel.Controls.Add(bDesktopActBtn);
 
         // Action chips: classic + all new tricks so every action is previewable here
         string[,] acts = {
@@ -1971,7 +2123,7 @@ internal class SettingsForm : Form
         previewCard.Controls.Add(frameSlider);
 
         // Pet stat card for mode 4
-        petStageCard = new Panel();
+        petStageCard = new RoundedCardPanel();
         petStageCard.BackColor = Color.FromArgb(248, 248, 250);
         previewCard.Controls.Add(petStageCard);
         lblPetHead = MakeLabel(petStageCard, "电子宠物", SF(9f, FontStyle.Bold), UiStyle.Ink, 0, 0, 260, 26, ContentAlignment.MiddleLeft);
@@ -1993,147 +2145,97 @@ internal class SettingsForm : Form
     private void RenderStageScaled(Graphics g, Rectangle r)
     {
         if (r.Width <= 4 || r.Height <= 4) return;
-        if (stageBuffer == null) stageBuffer = new Bitmap(VirtW, VirtH, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        float k;
+        if (mode == 0)
+        {
+            float targetPx = (categoryIndex < 0)
+                ? Math.Min(268f, Math.Max(130f, (float)r.Height * 0.36f))
+                : Math.Min(168f, Math.Max(82f, (float)r.Height * 0.58f));
+            float zoom0 = (float)GetStageZoom();
+            float catVirtH = Math.Max(36f, 136f * zoom0);
+            k = targetPx / catVirtH;
+            float gyVirt = (float)VirtH * 0.80f;
+            stageK = k;
+            stageOX = (float)r.Width * 0.5f - ((float)VirtW * 0.5f) * k;
+            stageOY = (float)r.Height * 0.86f - gyVirt * k;
+        }
+        else
+        {
+            k = Math.Min(r.Width / (float)VirtW, r.Height / (float)VirtH);
+            stageK = k;
+            stageOX = (r.Width - (float)VirtW * k) * 0.5f;
+            stageOY = (r.Height - (float)VirtH * k) * 0.5f;
+        }
+
+        int bufW = Math.Max(96, r.Width), bufH = Math.Max(64, r.Height);
+        if (stageBuffer == null || stageBuffer.Width != bufW || stageBuffer.Height != bufH)
+        {
+            if (stageBuffer != null) stageBuffer.Dispose();
+            stageBuffer = new Bitmap(bufW, bufH, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        }
         int dx = Math.Max(96, (int)Math.Round(g.DpiX)), dy = Math.Max(96, (int)Math.Round(g.DpiY));
         if (stageBufDpiX != dx || stageBufDpiY != dy) { stageBuffer.SetResolution(dx, dy); stageBufDpiX = dx; stageBufDpiY = dy; }
+
         using (Graphics bg = Graphics.FromImage(stageBuffer))
         {
             bg.SmoothingMode = SmoothingMode.AntiAlias;
             bg.InterpolationMode = InterpolationMode.HighQualityBicubic;
             bg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            bg.Clear(Color.FromArgb(238, 239, 242));
+            bg.Clear(GroundTheme.Ground);
+            bg.TranslateTransform(stageOX, stageOY);
+            bg.ScaleTransform(k, k);
             RenderStage(bg, new Rectangle(0, 0, VirtW, VirtH));
         }
-        float k = Math.Min(r.Width / (float)VirtW, r.Height / (float)VirtH);
-        stageK = k;
-        int dw = Math.Max(1, (int)Math.Round(VirtW * k)), dh = Math.Max(1, (int)Math.Round(VirtH * k));
-        int dleft = (r.Width - dw) / 2, dtop = (r.Height - dh) / 2;
-        stageOX = dleft; stageOY = dtop;
-        GraphicsState gs = g.Save();
-        using (GraphicsPath clipGp = UiStyle.RoundPath(new Rectangle(0, 0, r.Width, r.Height), 13)) g.SetClip(clipGp);
-        using (Brush bb = new SolidBrush(Color.FromArgb(238, 239, 242))) g.FillRectangle(bb, 0, 0, r.Width, r.Height);
+
+        using (Brush bb = new SolidBrush(GroundTheme.Ground)) g.FillRectangle(bb, 0, 0, r.Width, r.Height);
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.DrawImage(stageBuffer, new Rectangle(dleft, dtop, dw, dh));
-        g.Restore(gs);
+        g.DrawImage(stageBuffer, new Rectangle(0, 0, r.Width, r.Height));
     }
 
     private void LayoutPreviewCard()
     {
         if (previewCard == null || stage == null || IsDisposed) return;
         int cw = previewCard.Width, ch = previewCard.Height;
-        if (cw < 100 || ch < 100) return;
-        int m = S(12);
-        int innerW = cw - 2 * m;
-        modeSeg.SetBounds(m, S(10), innerW, S(32));
+        if (cw < 40 || ch < 40) return;
 
-        int topAfterSeg = 50;
-        if (mode == 4)
+        lblModeHint.Visible = false;
+        lblActTry.Visible = false;
+        petStageCard.Visible = false;
+        actFlow.Visible = false;
+        for (int i = 0; i < actButtons.Count; i++) actButtons[i].Visible = false;
+        foreach (KeyValuePair<string, RoundButton> kv in compassButtons) kv.Value.Visible = false;
+        lblDirMid.Visible = false;
+        bPrevF.Visible = false; bNextF.Visible = false; btnPlayPause.Visible = false;
+        lblFrameInfo.Visible = false; frameSlider.Visible = false;
+        for (int i = 0; i < speedPills.Count; i++) speedPills[i].Value.Visible = false;
+
+        // Mode segmented switch and desktop-demo button live in headerPanel;
+        // previewCard is a 100% borderless live canvas (plus optional right pet stats card in pet mode).
+        stage.SetBounds(0, 0, cw, ch);
+        stage.BackColor = GroundTheme.Ground;
+
+        if (mode == 4 && app.petSystemEnabled && cw >= S(520) && ch >= S(165))
         {
-            int bottomY = ch - 10;
-            int targetPetH = Math.Min(180, Math.Max(122, ch / 3));
-            int stageH = bottomY - (targetPetH + 34) - topAfterSeg;
-            if (stageH < 100) stageH = Math.Max(70, stageH);
-            int rowAy = topAfterSeg + stageH + 4;
-            int pcY = rowAy + 32;
-            int pcH = Math.Max(100, bottomY - pcY);
-            // Re-clamp stageH so pcH is exactly bottomY - pcY (never past card bottom)
-            if (pcY + pcH > bottomY)
-            {
-                pcH = Math.Max(80, bottomY - pcY);
-            }
-            int stW = Math.Min(innerW, (int)Math.Round(stageH * (double)VirtW / VirtH));
-            stW = Math.Max(140, Math.Min(innerW, stW));
-            int stX = m + (innerW - stW) / 2;
-            stage.SetBounds(stX, topAfterSeg, stW, Math.Max(60, rowAy - 4 - topAfterSeg));
-            bDesktopActBtn.Text = "演示一下";
-            bDesktopActBtn.SetBounds(m + innerW - 96, rowAy, 96, 28);
-            lblModeHint.SetBounds(m, rowAy, Math.Max(20, innerW - 106), 28);
-            petStageCard.SetBounds(m, pcY, innerW, pcH);
+            int statW = Math.Min(S(276), Math.Max(S(240), cw / 4));
+            int gapX = S(10);
+            stage.SetBounds(0, 0, Math.Max(80, cw - statW - gapX - S(6)), ch);
+            int pcX = cw - S(6) - statW, pcH = ch;
+            petStageCard.SetBounds(pcX, 0, statW, pcH);
+            petStageCard.BackColor = GroundTheme.Paper;
             petStageCard.Visible = true;
 
-            lblPetHead.SetBounds(10, 4, Math.Max(40, innerW - 20), 24);
-            lblPetNext.Visible = (pcH >= 150);
-            int nextTop = lblPetNext.Visible ? (pcH - 25) : (pcH - 4);
-            int barsTop = 30;
-            int span = Math.Max(40, nextTop - barsTop - 2);
+            lblPetHead.SetBounds(10, S(8), Math.Max(40, statW - 20), S(24));
+            lblPetNext.Visible = (pcH >= S(155));
+            int barsTop = S(40);
+            int nextTop = lblPetNext.Visible ? (pcH - S(29)) : (pcH - S(8));
+            int span = Math.Max(40, nextTop - barsTop - S(4));
             double barStep = span / 4.0;
-            int bh = Math.Max(14, Math.Min(20, (int)barStep - 3));
+            int bh = (int)Math.Max(8, Math.Min(S(18), Math.Floor(barStep) - 4));
             PetStatBar[] pbars = { psHunger, psEnergy, psMood, psXp };
             for (int i = 0; i < 4; i++)
-                pbars[i].SetBounds(10, barsTop + (int)Math.Round(i * barStep), Math.Max(180, innerW - 20), bh);
-            lblPetNext.SetBounds(10, pcH - 25, Math.Max(40, innerW - 20), 23);
-        }
-        else
-        {
-            petStageCard.Visible = false;
-            int chipRowH = 30;
-            int availBelowTop = ch - topAfterSeg;
-            int rows = (availBelowTop >= 500 ? 3 : (availBelowTop >= 350 ? 2 : 1));
-            int flowH = rows * chipRowH;
-            int bottomReserve = 156 + flowH;
-            int stageH = availBelowTop - bottomReserve;
-            while (stageH < 104 && rows > 1)
-            {
-                rows--; flowH = rows * chipRowH; bottomReserve = 156 + flowH;
-                stageH = availBelowTop - bottomReserve;
-            }
-            if (stageH < 60) stageH = Math.Max(40, stageH);
-            int stW = Math.Min(innerW, (int)Math.Round(stageH * (double)VirtW / VirtH));
-            stW = Math.Max(120, stW);
-            int stX = m + (innerW - stW) / 2;
-            stage.SetBounds(stX, topAfterSeg, stW, stageH);
-
-            int rowAy = topAfterSeg + stageH + 4;
-            lblActTry.Visible = false;
-            bDesktopActBtn.Text = "桌面演示";
-            bDesktopActBtn.SetBounds(m + innerW - 106, rowAy, 106, 28);
-            lblModeHint.SetBounds(m, rowAy, Math.Max(20, innerW - 116), 28);
-
-            int flowY = rowAy + 32;
-            actFlow.SetBounds(m, flowY, innerW, flowH);
-            int cols = Math.Max(4, Math.Min(6, (innerW + 5) / 58));
-            int gapX = 5;
-            int bw = Math.Max(36, (innerW - cols * gapX) / cols);
-            foreach (RoundButton b in actButtons)
-            {
-                b.Size = new Size(bw, 26);
-                b.Margin = new Padding(0, 0, gapX, 4);
-            }
-            for (int i = 0; i < actButtons.Count; i++) actButtons[i].Visible = (i < cols * rows);
-
-            int ctrlY = flowY + flowH + 4;
-            int cellW = 32, cellH = 22, stepX = 34, stepY = 24;
-            foreach (KeyValuePair<string, RoundButton> kv in compassButtons)
-            {
-                int d = int.Parse(kv.Key);
-                int col = 0, row = 0;
-                if (d == 5) { col = 0; row = 0; } else if (d == 4) { col = 1; row = 0; } else if (d == 3) { col = 2; row = 0; }
-                else if (d == 6) { col = 0; row = 1; } else if (d == 2) { col = 2; row = 1; }
-                else if (d == 7) { col = 0; row = 2; } else if (d == 0) { col = 1; row = 2; } else if (d == 1) { col = 2; row = 2; }
-                kv.Value.SetBounds(m + col * stepX, ctrlY + row * stepY, cellW, cellH);
-                kv.Value.Visible = true;
-            }
-            lblDirMid.SetBounds(m + stepX, ctrlY + stepY, cellW, cellH);
-            lblDirMid.Visible = true;
-
-            int rx = m + 114, rw = Math.Max(80, innerW - 114);
-            bPrevF.SetBounds(rx, ctrlY, 26, 24);
-            btnPlayPause.SetBounds(rx + 30, ctrlY, 58, 24);
-            bNextF.SetBounds(rx + 92, ctrlY, 26, 24);
-            lblFrameInfo.SetBounds(rx + 123, ctrlY, Math.Max(40, rw - 123), 24);
-            bPrevF.Visible = true; btnPlayPause.Visible = true; bNextF.Visible = true; lblFrameInfo.Visible = true;
-
-            frameSlider.SetBounds(rx, ctrlY + 34, rw, 22);
-            frameSlider.Visible = true;
-
-            int swGap = 5;
-            int swW = Math.Max(40, (innerW - 3 * swGap) / 4);
-            for (int i = 0; i < speedPills.Count; i++)
-            {
-                speedPills[i].Value.SetBounds(m + i * (swW + swGap), ctrlY + 76, swW, 26);
-                speedPills[i].Value.Visible = true;
-            }
+                pbars[i].SetBounds(10, barsTop + (int)Math.Round(i * barStep), Math.Max(40, statW - 20), bh);
+            lblPetNext.SetBounds(10, nextTop, Math.Max(40, statW - 20), S(23));
         }
         stage.Invalidate();
     }
@@ -2146,35 +2248,112 @@ internal class SettingsForm : Form
         try
         {
             int cw = ClientSize.Width, ch = ClientSize.Height;
-            int outerM = 22;
-            headerPanel.SetBounds(0, 0, cw, 112);
-            Control iconC = null;
-            foreach (Control c in headerPanel.Controls) if (c is PictureBox) iconC = c;
-            if (iconC != null) iconC.SetBounds(outerM, 12, 44, 44);
-            lblHeaderTitle.SetBounds(outerM + 54, 8, 260, 32);
-            lblHeaderSub.SetBounds(outerM + 54, 42, 300, 22);
-            btnGuideTop.SetBounds(cw - outerM - 116, 14, 116, 36);
-            navSeg.SetBounds(outerM, 68, cw - 2 * outerM, 36);
+            int outerM = S(20);
+            BackColor = GroundTheme.Ground;
+            headerPanel.BackColor = GroundTheme.Ground;
+            bottomBar.BackColor = GroundTheme.Ground;
+            hostPanel.BackColor = GroundTheme.Ground;
+            if (previewCard != null) { previewCard.Borderless = true; previewCard.Title = ""; previewCard.BackColor = GroundTheme.Ground; }
+            for (int i = 0; i < pages.Length; i++) pages[i].BackColor = GroundTheme.Ground;
 
-            int footerH = 58;
-            bottomBar.SetBounds(0, ch - footerH, cw, footerH);
-            footerDivider.SetBounds(0, 0, cw, 1);
-            btnDone.SetBounds(cw - outerM - 112, 11, 112, 36);
-            btnReset.SetBounds(cw - outerM - 112 - 108, 11, 96, 36);
-            lblFooterHint.SetBounds(outerM, 15, Math.Max(80, cw - 2 * outerM - 232), 28);
-            lblFooterCredit.Visible = false;
+            // Unified single-row toolbar:
+            // left: [yarn ball directory button] Cat Cursor
+            // right: [action/follow/yarn/drag/pet segmented switch] [desktop demo] [guide] all on same baseline
+            int headerH = S(70);
+            headerPanel.SetBounds(0, 0, cw, headerH);
+            foreach (Control c in headerPanel.Controls)
+                if (c is PictureBox) c.Visible = false;
+            navSeg.Visible = false;
+            lblHeaderSub.Visible = false;
+            lblHeaderTitle.AutoEllipsis = true;
 
-            int contentY = headerPanel.Height + 8;
-            int contentH = Math.Max(120, ch - footerH - contentY - 10);
-            int previewW = Math.Max(320, Math.Min(400, (int)(cw * 0.32)));
-            int previewX = cw - outerM - previewW;
-            int hostW = Math.Max(300, previewX - outerM - 18);
-            hostPanel.SetBounds(outerM, contentY, hostW, contentH);
-            for (int i = 0; i < pages.Length; i++)
+            int ballD = S(44);
+            if (ballMenuBtn != null)
             {
-                pages[i].Bounds = new Rectangle(0, 0, hostW, contentH);
+                ballMenuBtn.SetBounds(S(18), (headerH - ballD) / 2, ballD, ballD);
+                ballMenuBtn.Visible = true;
             }
-            previewCard.SetBounds(previewX, contentY, previewW, contentH);
+
+            int chH = S(36);
+            int cy = (headerH - chH) / 2;
+            int guideW = S(106), demoW = S(100), segTotalW = S(330), gapR = S(10);
+            if (cw < S(980)) { guideW = S(94); demoW = S(88); segTotalW = S(268); gapR = S(8); }
+
+            btnGuideTop.SetBounds(cw - outerM - guideW, cy, guideW, chH);
+            btnGuideTop.Visible = true;
+            bDesktopActBtn.Text = mode == 4 ? "演示一下" : "桌面演示";
+            bDesktopActBtn.SetBounds(btnGuideTop.Left - gapR - demoW, cy, demoW, chH);
+            bDesktopActBtn.Visible = true;
+            modeSeg.SetBounds(bDesktopActBtn.Left - gapR - S(2) - segTotalW, cy, segTotalW, chH);
+            modeSeg.Visible = true;
+
+            int titleX = ballMenuBtn != null ? ballMenuBtn.Right + S(12) : S(74);
+            int titleW = Math.Max(40, modeSeg.Left - S(14) - titleX);
+            lblHeaderTitle.SetBounds(titleX, cy, titleW, chH);
+
+            // Slim bottom bar
+            int footerH = S(52);
+            bottomBar.SetBounds(0, ch - footerH, cw, footerH);
+            footerDivider.Visible = false;
+            lblFooterCredit.Visible = false;
+            btnDone.SetBounds(cw - outerM - S(92), S(9), S(92), S(34));
+            btnReset.SetBounds(btnDone.Left - S(10) - S(104), S(9), S(104), S(34));
+            int hintX = outerM;
+            int hintW = Math.Max(100, btnReset.Left - S(16) - hintX);
+            lblFooterHint.SetBounds(hintX, S(13), hintW, S(26));
+            lblFooterHint.Text = categoryIndex >= 0 ? "点毛线球换门类 ·「只看预览」收起调节项 · 自动保存" : "点左上毛线球展开设置 · Ctrl+Shift+左键 放毛线球 · 创意来自 Bitan Paul";
+
+            int contentY = headerH + S(6);
+            int contentBottom = bottomBar.Top - S(6);
+            int contentH = Math.Max(120, contentBottom - contentY);
+
+            bool railVis = dirRail != null && (dirRail.RailOpen || dirRail.OpenProgress > 0.01f);
+            if (dirRail != null)
+            {
+                dirRail.Visible = railVis;
+                if (railVis)
+                {
+                    int dh = Math.Min(contentH, 408);
+                    dirRail.SetBounds(S(14), contentY, 196, dh);
+                    dirRail.BringToFront();
+                }
+            }
+            if (ballMenuBtn != null) ballMenuBtn.BringToFront();
+
+            int contentX = railVis ? (dirRail.Right + S(10)) : outerM;
+            int mainW = Math.Max(240, cw - contentX - outerM);
+
+            if (categoryIndex < 0)
+            {
+                hostPanel.Visible = false;
+                for (int i = 0; i < pages.Length; i++)
+                {
+                    pages[i].Visible = false;
+                    pages[i].SetBounds(0, 0, Math.Max(100, hostPanel.ClientSize.Width), Math.Max(80, hostPanel.ClientSize.Height));
+                }
+                previewCard.Visible = true;
+                previewCard.SetBounds(contentX, contentY, mainW, contentH);
+            }
+            else
+            {
+                int gapB = S(12);
+                int stageAreaH = Math.Max(S(196), (int)(contentH * 0.48));
+                int maxStage = contentH - gapB - S(130);
+                if (stageAreaH > maxStage) stageAreaH = Math.Max(S(110), maxStage);
+                int hostH = Math.Max(S(90), contentH - stageAreaH - gapB);
+                if (hostH + stageAreaH + gapB > contentH) stageAreaH = Math.Max(80, contentH - gapB - hostH);
+
+                previewCard.Visible = true;
+                previewCard.SetBounds(contentX, contentY, mainW, stageAreaH);
+                hostPanel.SetBounds(contentX, contentY + stageAreaH + gapB, mainW, hostH);
+                hostPanel.Visible = true;
+                for (int i = 0; i < pages.Length; i++)
+                {
+                    pages[i].Visible = (i == categoryIndex);
+                    pages[i].SetBounds(0, 0, Math.Max(100, hostPanel.ClientSize.Width), Math.Max(80, hostPanel.ClientSize.Height));
+                }
+            }
+
             LayoutPreviewCard();
 
             for (int pi = 0; pi < pageModels.Length; pi++)
@@ -2407,7 +2586,7 @@ internal class SettingsForm : Form
         if (btnPlayPause != null) btnPlayPause.Visible = !bioM;
         if (lblFrameInfo != null) lblFrameInfo.Visible = !bioM;
         if (frameSlider != null) frameSlider.Visible = !bioM;
-        if (petStageCard != null) petStageCard.Visible = bioM;
+        if (petStageCard != null) petStageCard.Visible = (bioM && app.petSystemEnabled);
         if (bDesktopActBtn != null)
         {
             bDesktopActBtn.Text = bioM ? "演示一下" : "桌面演示";
@@ -2553,6 +2732,12 @@ internal class SettingsForm : Form
 
     private void OnPreviewTick(object sender, EventArgs e)
     {
+        if (dirRail != null)
+        {
+            dirRail.AdvanceAnim(0.033);
+            bool rShouldShow = dirRail.RailOpen || dirRail.OpenProgress > 0.01f;
+            if (rShouldShow != dirRail.Visible) PerformFullRelayout();
+        }
         DateTime now = DateTime.Now;
         double dt = (now - lastPrevTick).TotalSeconds;
         lastPrevTick = now;
@@ -2969,7 +3154,7 @@ internal class SettingsForm : Form
     {
         if (!app.petSystemEnabled)
         {
-            using (SolidBrush bgB = new SolidBrush(Color.FromArgb(242, 243, 247))) g.FillRectangle(bgB, r);
+            using (SolidBrush bgB = new SolidBrush(GroundTheme.Ground)) g.FillRectangle(bgB, r);
             Bitmap[] arr0 = LoadPreviewFrames("idle", 2);
             ClipDef def0 = Clips.All["idle"];
             double lt0 = actClock * def0.Speed;
@@ -2977,20 +3162,11 @@ internal class SettingsForm : Form
             int idx0 = (int)(np0 * def0.Count);
             if (idx0 < 0) idx0 = 0; if (idx0 >= def0.Count) idx0 = def0.Count - 1;
             Bitmap bmp0 = (arr0 != null && idx0 >= 0 && idx0 < arr0.Length) ? arr0[idx0] : null;
-            float zoomP = 0.76f, gx = r.Width * 0.5f, gy = r.Height - 46f;
+            float zoomP = (float)Math.Max(0.58, Math.Min(1.18, r.Height * 0.62 / 165.0));
+            float gx = r.Width * 0.5f, gy = r.Height - S(24);
             using (SolidBrush sh0 = new SolidBrush(Color.FromArgb(24, 0, 0, 0)))
-                g.FillEllipse(sh0, gx - 30f * zoomP, gy - 3f, 60f * zoomP, 10f);
+                g.FillEllipse(sh0, gx - 32f * zoomP, gy - 3f, 64f * zoomP, 11f);
             if (bmp0 != null) g.DrawImage(bmp0, new RectangleF(gx - 150f * zoomP, gy - 240f * zoomP, 300f * zoomP, 300f * zoomP));
-            string tipTxt = "纯光标模式 · 跟手与互动照常";
-            using (Font tf = new Font("Segoe UI", 9f, FontStyle.Regular))
-            {
-                SizeF ts = ActionFx.MeasureStringClean(g, tipTxt, tf);
-                float pw = ts.Width + 28f, phh = 27f, px0 = (r.Width - (ts.Width + 28f)) / 2f, py0 = 12f;
-                using (GraphicsPath pgp = UiStyle.RoundPath(new Rectangle((int)Math.Round(px0), (int)Math.Round(py0), (int)Math.Round(pw), (int)Math.Round(phh)), 13))
-                using (SolidBrush pillB = new SolidBrush(Color.FromArgb(228, 230, 235)))
-                    g.FillPath(pillB, pgp);
-                ActionFx.DrawStringClean(g, tipTxt, tf, Color.FromArgb(52, 56, 66), new RectangleF(px0, py0, pw, phh), true, true);
-            }
             return;
         }
         double effMin = app.GetEffectiveMinutesOfDay();
@@ -3136,7 +3312,15 @@ internal class SettingsForm : Form
             checks["bioSimTime"].Checked = app.bioSimTime;
             checks["petHudEnabled"].Checked = app.petHudEnabled;
             checks["portalEnabled"].Checked = app.portalEnabled;
-            checks["portalSound"].Checked = app.portalSoundEnabled;
+            if (checks.ContainsKey("portalSound")) checks["portalSound"].Checked = app.portalSoundEnabled;
+            if (checks.ContainsKey("soundEnabled")) checks["soundEnabled"].Checked = app.soundEnabled;
+            if (checks.ContainsKey("trigLeftClick")) checks["trigLeftClick"].Checked = app.trigLeftClick;
+            if (checks.ContainsKey("trigRightClick")) checks["trigRightClick"].Checked = app.trigRightClick;
+            if (checks.ContainsKey("trigMiddleClick")) checks["trigMiddleClick"].Checked = app.trigMiddleClick;
+            if (checks.ContainsKey("trigScroll")) checks["trigScroll"].Checked = app.trigScroll;
+            if (checks.ContainsKey("trigVolume")) checks["trigVolume"].Checked = app.trigVolume;
+            if (checks.ContainsKey("trigGentleShake")) checks["trigGentleShake"].Checked = app.trigGentleShake;
+            if (checks.ContainsKey("trigHardShake")) checks["trigHardShake"].Checked = app.trigHardShake;
             cbDragRelease.SelectedIndex = Math.Max(0, Math.Min(2, app.dragReleaseMode));
             cbLeftMode.SelectedIndex = Math.Max(0, Math.Min(3, app.leftClickMode));
 
@@ -3171,6 +3355,15 @@ internal class SettingsForm : Form
         }
         if (checks.ContainsKey("dotEnabled")) checks["dotEnabled"].Checked = app.IsDotCursorOn();
         if (checks.ContainsKey("catVisible")) checks["catVisible"].Checked = app.catVisible;
+        if (checks.ContainsKey("soundEnabled")) checks["soundEnabled"].Checked = app.soundEnabled;
+        if (checks.ContainsKey("trigLeftClick")) checks["trigLeftClick"].Checked = app.trigLeftClick;
+        if (checks.ContainsKey("trigRightClick")) checks["trigRightClick"].Checked = app.trigRightClick;
+        if (checks.ContainsKey("trigMiddleClick")) checks["trigMiddleClick"].Checked = app.trigMiddleClick;
+        if (checks.ContainsKey("trigScroll")) checks["trigScroll"].Checked = app.trigScroll;
+        if (checks.ContainsKey("trigVolume")) checks["trigVolume"].Checked = app.trigVolume;
+        if (checks.ContainsKey("trigGentleShake")) checks["trigGentleShake"].Checked = app.trigGentleShake;
+        if (checks.ContainsKey("trigHardShake")) checks["trigHardShake"].Checked = app.trigHardShake;
+        if (origDock != null && !origDock.IsDisposed) origDock.SetSource(app.framesDir, app.coat);
         ApplyPetUiStyleVisuals();
     }
 
@@ -3204,7 +3397,30 @@ internal class SettingsForm : Form
 }
 
 
-internal class PetStatBar : Control
+internal class RoundedCardPanel : Panel
+{
+    public int Radius = 18;
+    public RoundedCardPanel()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.FromArgb(248, 248, 250);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Color outer = Parent != null ? Parent.BackColor : GroundTheme.Ground;
+        using (SolidBrush ob = new SolidBrush(outer)) g.FillRectangle(ob, ClientRectangle);
+        Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+        if (r.Width > 2 && r.Height > 2)
+            using (GraphicsPath gp = UiStyle.RoundPath(r, Radius))
+            using (SolidBrush ib = new SolidBrush(BackColor))
+                g.FillPath(ib, gp);
+        base.OnPaint(e);
+    }
+}
+
+class PetStatBar : Control
 {
     public string Caption = "";
     public string Suffix = "";
@@ -3230,9 +3446,10 @@ internal class PetStatBar : Control
             {
                 int capW = string.IsNullOrEmpty(Caption) ? 0 : TextRenderer.MeasureText(Caption, cfA).Width;
                 int sufW = string.IsNullOrEmpty(Suffix) ? 0 : TextRenderer.MeasureText(Suffix, vfA).Width;
-                int suffixWA = Math.Min((int)(Width * 0.4), Math.Max(40, sufW + 10));
-                int trackXA = Math.Min(Math.Max(48, Width - suffixWA - 44), Math.Max(56, capW + 10));
-                int trackWA = Math.Max(28, Width - trackXA - suffixWA);
+                int suffixWA = string.IsNullOrEmpty(Suffix) ? 0 : sufW + 8;
+                int trackXA = Math.Min(Math.Max(44, Width - suffixWA - 40), Math.Max(52, capW + 8));
+                trackXA = Math.Min(trackXA, Math.Max(20, Width - suffixWA - 28));
+                int trackWA = Math.Max(20, Width - trackXA - suffixWA - 4);
                 TextRenderer.DrawText(g, Caption, cfA, new Rectangle(0, 0, Math.Max(10, trackXA - 8), Height),
                     Color.FromArgb(255, 60, 60, 67), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
                 int ty = Math.Max(0, (Height - 6) / 2);
@@ -3247,7 +3464,7 @@ internal class PetStatBar : Control
                     using (SolidBrush fbA = new SolidBrush(BarColor))
                         g.FillPath(fbA, fp);
                 }
-                TextRenderer.DrawText(g, Suffix, vfA, new Rectangle(trackXA + trackWA + 8, 0, Math.Max(10, Width - trackXA - trackWA - 8), Height),
+                TextRenderer.DrawText(g, Suffix, vfA, new Rectangle(trackXA + trackWA + 6, 0, sufW + 6, Height),
                     Color.FromArgb(255, 130, 132, 140), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
             }
             return;
@@ -3257,9 +3474,10 @@ internal class PetStatBar : Control
         {
             int capWc = string.IsNullOrEmpty(Caption) ? 0 : TextRenderer.MeasureText(Caption, cf).Width;
             int sufWc = string.IsNullOrEmpty(Suffix) ? 0 : TextRenderer.MeasureText(Suffix, vf).Width;
-            int suffixW = Math.Min((int)(Width * 0.4), Math.Max(40, sufWc + 10));
-            int trackX = Math.Min(Math.Max(48, Width - suffixW - 44), Math.Max(54, capWc + 10));
-            int trackW = Math.Max(28, Width - trackX - suffixW);
+            int suffixW = string.IsNullOrEmpty(Suffix) ? 0 : sufWc + 8;
+            int trackX = Math.Min(Math.Max(44, Width - suffixW - 40), Math.Max(52, capWc + 8));
+            trackX = Math.Min(trackX, Math.Max(20, Width - suffixW - 28));
+            int trackW = Math.Max(20, Width - trackX - suffixW - 4);
             TextRenderer.DrawText(g, Caption, cf, new Rectangle(0, 0, Math.Max(10, trackX - 8), Height),
                 Color.FromArgb(92, 88, 84), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
             int barH = Math.Max(6, Math.Min(10, Height - 4));
@@ -3273,7 +3491,7 @@ internal class PetStatBar : Control
                 using (SolidBrush fill = new SolidBrush(BarColor))
                     g.FillRectangle(fill, trackX, ty, fw, barH);
             }
-            TextRenderer.DrawText(g, Suffix, vf, new Rectangle(trackX + trackW + 8, 0, Math.Max(10, Width - trackX - trackW - 8), Height),
+            TextRenderer.DrawText(g, Suffix, vf, new Rectangle(trackX + trackW + 6, 0, sufWc + 6, Height),
                 Color.FromArgb(90, 84, 78), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
         }
     }
