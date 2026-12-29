@@ -587,6 +587,7 @@ internal class PetAppContext : ApplicationContext
         if (!settingsFormRef.Visible) settingsFormRef.Show();
         if (settingsFormRef.WindowState == FormWindowState.Minimized) settingsFormRef.WindowState = FormWindowState.Normal;
         settingsFormRef.Activate();
+        settingsFormRef.BringToFront();
     }
 
     private Icon MakeTrayIcon()
@@ -679,9 +680,9 @@ internal class PetAppContext : ApplicationContext
 
         tray = new NotifyIcon();
         tray.Icon = MakeTrayIcon();
-        tray.Text = "Cat Cursor 桌面小猫（Ctrl+Alt+C 隐藏/显示）";
+        tray.Text = "Cat Cursor 桌面小猫（左键打开设置 · 右键快捷菜单）";
         tray.ContextMenuStrip = menu;
-        tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenSettingsPanel(); };
+        tray.MouseUp += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenSettingsPanel(); };
         tray.Visible = true;
         RefreshMenuChecks();
     }
