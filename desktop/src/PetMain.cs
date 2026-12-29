@@ -59,6 +59,19 @@ internal class PetAppContext : ApplicationContext
     internal bool trickRollEnabled = true, trickBellyEnabled = true, trickTailEnabled = true, trickEatEnabled = false;
     internal double trickAmpScale = 1.0;
 
+    // Extended cat actions: 9 user-facing cards (10 underlying clips; scratch card has front/back/random)
+    internal int scratchMode = 0; // 0 = random front/back, 1 = front paw, 2 = back paw
+    internal bool trickScratchEnabled = true, trickLeapEnabled = true, trickPurrEnabled = true, trickPounceEnabled = true,
+        trickFaceWashEnabled = true, trickLoafEnabled = true, trickSpinEnabled = true, trickYawnEnabled = true, trickBunnyEnabled = true;
+    internal double leapMinDist = 450, leapProb = 0.35, loafStillSec = 12;
+    private double leapCooldown = 0, leapSlowWalkTimer = 0, loafCooldown = 6.0, loafMinHoldTimer = 0, mouseStillSec = 0;
+    private bool leapFarExcursionRolled = false;
+    private double stillAnchorX = -100000, stillAnchorY = -100000;
+    private double leapStartX = 0, leapStartY = 0, leapLandX = 0, leapLandY = 0, leapLiftPx = 0;
+    private bool pendingPostMealWash = false, bioJustWokePending = false;
+    private class PendingYarnKick { public double Rem; public double Str; public PendingYarnKick(double r, double st) { Rem = r; Str = st; } }
+    private readonly List<PendingYarnKick> delayedYarnKicks = new List<PendingYarnKick>();
+
     // Biorhythm & Tamagotchi electronic pet state
     internal bool bioEnabled = true;
     internal int bioPreset = 0, bioWakeHour = 7, bioSleepHour = 23;
@@ -372,6 +385,19 @@ internal class PetAppContext : ApplicationContext
                             case "trickTail": if (isB) trickTailEnabled = bv; break;
                             case "trickEat": if (isB) trickEatEnabled = bv; break;
                             case "trickAmp": if (isD) trickAmpScale = Clamp(dv, 0.4, 2.0); break;
+                            case "scratchMode": if (isI && iv >= 0 && iv <= 2) scratchMode = iv; break;
+                            case "trickScratch": if (isB) trickScratchEnabled = bv; break;
+                            case "trickLeap": if (isB) trickLeapEnabled = bv; break;
+                            case "trickPurr": if (isB) trickPurrEnabled = bv; break;
+                            case "trickPounce": if (isB) trickPounceEnabled = bv; break;
+                            case "trickFaceWash": if (isB) trickFaceWashEnabled = bv; break;
+                            case "trickLoaf": if (isB) trickLoafEnabled = bv; break;
+                            case "trickSpin": if (isB) trickSpinEnabled = bv; break;
+                            case "trickYawn": if (isB) trickYawnEnabled = bv; break;
+                            case "trickBunny": if (isB) trickBunnyEnabled = bv; break;
+                            case "leapMinDist": if (isD) leapMinDist = Clamp(dv, 250, 1000); break;
+                            case "leapProb": if (isD) leapProb = Clamp(dv, 0, 1); break;
+                            case "loafStillSec": if (isD) loafStillSec = Clamp(dv, 6, 30); break;
                             case "bioEnabled": if (isB) bioEnabled = bv; break;
                             case "bioPreset": if (isI && iv >= 0 && iv <= 2) bioPreset = iv; break;
                             case "bioWake": if (isI && iv >= 0 && iv <= 23) bioWakeHour = iv; break;
@@ -438,6 +464,19 @@ internal class PetAppContext : ApplicationContext
             sb.Append("trickTail=").Append(trickTailEnabled).Append('\n');
             sb.Append("trickEat=").Append(trickEatEnabled).Append('\n');
             sb.Append("trickAmp=").Append(InvD(trickAmpScale)).Append('\n');
+            sb.Append("scratchMode=").Append(scratchMode).Append('\n');
+            sb.Append("trickScratch=").Append(trickScratchEnabled).Append('\n');
+            sb.Append("trickLeap=").Append(trickLeapEnabled).Append('\n');
+            sb.Append("trickPurr=").Append(trickPurrEnabled).Append('\n');
+            sb.Append("trickPounce=").Append(trickPounceEnabled).Append('\n');
+            sb.Append("trickFaceWash=").Append(trickFaceWashEnabled).Append('\n');
+            sb.Append("trickLoaf=").Append(trickLoafEnabled).Append('\n');
+            sb.Append("trickSpin=").Append(trickSpinEnabled).Append('\n');
+            sb.Append("trickYawn=").Append(trickYawnEnabled).Append('\n');
+            sb.Append("trickBunny=").Append(trickBunnyEnabled).Append('\n');
+            sb.Append("leapMinDist=").Append(InvD(leapMinDist)).Append('\n');
+            sb.Append("leapProb=").Append(InvD(leapProb)).Append('\n');
+            sb.Append("loafStillSec=").Append(InvD(loafStillSec)).Append('\n');
             sb.Append("bioEnabled=").Append(bioEnabled).Append('\n');
             sb.Append("bioPreset=").Append(bioPreset).Append('\n');
             sb.Append("bioWake=").Append(bioWakeHour).Append('\n');
@@ -482,6 +521,11 @@ internal class PetAppContext : ApplicationContext
         animSpeedScale = 1.0; idleToSitSec = 6.5; sitToLieSec = 9.0; sleepEnabled = true;
         randomTrickEnabled = true; randomTrickSec = 26.0; trickStretchEnabled = true; trickMeowEnabled = true;
         trickRollEnabled = true; trickBellyEnabled = true; trickTailEnabled = true; trickEatEnabled = false; trickAmpScale = 1.0;
+        scratchMode = 0;
+        trickScratchEnabled = true; trickLeapEnabled = true; trickPurrEnabled = true; trickPounceEnabled = true;
+        trickFaceWashEnabled = true; trickLoafEnabled = true; trickSpinEnabled = true; trickYawnEnabled = true; trickBunnyEnabled = true;
+        leapMinDist = 450; leapProb = 0.35; loafStillSec = 12;
+        leapCooldown = 0; leapSlowWalkTimer = 0; loafCooldown = 6; loafMinHoldTimer = 0; leapFarExcursionRolled = false; leapLiftPx = 0;
         bioEnabled = true; bioPreset = 0; bioWakeHour = 7; bioSleepHour = 23; bioSimTime = false; bioSimHour = 8.17; petHudEnabled = true; petUiStyle = 1;
         petHunger = 78; petEnergy = 84; petMood = 86; petXp = 0; petLastUtcTicks = DateTime.UtcNow.Ticks;
         clickPawEnabled = true; leftClickMode = 0; circleEnabled = true; yarnTempoScale = 1.0;
@@ -960,6 +1004,7 @@ internal class PetAppContext : ApplicationContext
     private void BeginDrag()
     {
         dragging = true; dragPending = false;
+        loafMinHoldTimer = 0; loafCooldown = 8.0; leapSlowWalkTimer = 0;
         if (yarnMode) ExitYarnMode(false);
         awayMode = false; stayPutActive = false; resumeHoldClock = 0; returnEaseClock = 0;
         velX = 0; velY = 0; swingVel = 0; swingAngle = 0;
@@ -1094,8 +1139,10 @@ internal class PetAppContext : ApplicationContext
         awayMode = false;
         EnsureYarnFrames();
         Rectangle wa = Screen.FromPoint(new Point((int)cx, (int)cy)).WorkingArea;
-        yarnHomeX = Math.Min(wa.Right - 115 * s, Math.Max(wa.Left + 115 * s, cx));
-        yarnHomeY = Math.Min(wa.Bottom - 110 * s, Math.Max(wa.Top + 170 * s, cy));
+        // Ball lands right where clicked (only keep ball sprite itself inside monitor edges).
+        // Cat stand position is solved separately below so it never pushes the ball away from the click point.
+        yarnHomeX = Math.Min(wa.Right - 36 * s, Math.Max(wa.Left + 36 * s, cx));
+        yarnHomeY = Math.Min(wa.Bottom - 34 * s, Math.Max(wa.Top + 34 * s, cy));
 
         double catGX = posX - Math.Sin(heading) * (42 * s);
         double catGY = posY + (86 - Math.Cos(heading) * 26) * s;
@@ -1112,13 +1159,14 @@ internal class PetAppContext : ApplicationContext
         double desiredFootY = yarnHomeY - Math.Cos(a) * (28 * s);
         yarnTargetX = desiredFootX + Math.Sin(a) * (42 * s);
         yarnTargetY = desiredFootY - (86 - Math.Cos(a) * 26) * s;
-        yarnTargetX = Math.Min(wa.Right - 120 * s, Math.Max(wa.Left + 120 * s, yarnTargetX));
-        yarnTargetY = Math.Min(wa.Bottom - 110 * s, Math.Max(wa.Top + 150 * s, yarnTargetY));
+        yarnTargetX = Math.Min(wa.Right - 80 * s, Math.Max(wa.Left + 80 * s, yarnTargetX));
+        yarnTargetY = Math.Min(wa.Bottom - 55 * s, Math.Max(wa.Top + 105 * s, yarnTargetY));
 
         yarnMode = true; yarnSettled = false;
         yarnEnterTimer = 0; yarnPlayTimer = 0; nextYarnSwat = (0.7 + rng.NextDouble() * 0.6) * yarnTempoScale; yarnClock = 0; dbgSwatCount = 0; dbgMaxBallOff = 0;
         ballOffX = 0; ballOffY = 0; ballVx = 0; ballVy = 0; ballH = 0; ballVz = 0; ballRollRad = 0;
-        prevBallFloorX = yarnHomeX; yarnKickPending = false; curYarnIdx = 0; dbgYarnSaved = false;
+        prevBallFloorX = yarnHomeX; yarnKickPending = false; delayedYarnKicks.Clear(); curYarnIdx = 0; dbgYarnSaved = false;
+        loafMinHoldTimer = 0; loafCooldown = 8.0; mouseStillSec = 0;
         for (int i = 0; i < yarnTail.Length; i++)
             yarnTail[i] = new PointF((float)(yarnHomeX + i * 5 * s), (float)(yarnHomeY + i * 1.2 * s));
 
@@ -1131,7 +1179,7 @@ internal class PetAppContext : ApplicationContext
 
     private void ExitYarnMode(bool happyMeow)
     {
-        yarnMode = false; yarnSettled = false; yarnKickPending = false;
+        yarnMode = false; yarnSettled = false; yarnKickPending = false; delayedYarnKicks.Clear();
         returnEaseClock = 1.4;
         walkStartTimer = 0; walkOffTimer = 0; runHoldTimer = 0;
         resumeHoldClock = happyMeow ? 1.15 : 0;
@@ -1143,6 +1191,84 @@ internal class PetAppContext : ApplicationContext
         if (tray != null) tray.Text = "Cat Cursor 桌面小猫（Ctrl+Shift+左键放毛线球 · Ctrl+Alt+C 隐藏）";
         RefreshMenuChecks();
         Log("ExitYarnMode meow=" + happyMeow);
+    }
+
+    private void FireYarnKickImpulse(double str)
+    {
+        double floorX = yarnHomeX + ballOffX, floorY = yarnHomeY + ballOffY;
+        double catGX = posX - Math.Sin(heading) * (42 * s);
+        double catGY = posY + (86 - Math.Cos(heading) * 26) * s;
+        double dx = floorX - catGX, dy = (floorY - catGY) * 1.6;
+        double len = Math.Sqrt(dx * dx + dy * dy);
+        double dirX = len > 1e-3 ? dx / len : Math.Sin(heading), dirY = len > 1e-3 ? dy / len : Math.Cos(heading);
+        double ang = (rng.NextDouble() - 0.5) * 1.1;
+        double ca = Math.Cos(ang), sa = Math.Sin(ang);
+        double rx = dirX * ca - dirY * sa, ry = dirX * sa + dirY * ca;
+        double kickV = (250 + rng.NextDouble() * 110) * s * str;
+        ballVx += rx * kickV; ballVy += ry * kickV;
+        double hopV = (135 + rng.NextDouble() * 60) * s * str;
+        if (hopV > ballVz) ballVz = hopV;
+    }
+
+    private double TrickHoldSeconds(string clip)
+    {
+        if (!Clips.All.ContainsKey(clip)) return 1.0;
+        ClipDef d = Clips.All[clip];
+        double adv = d.Speed * animSpeedScale * (ActionFx.IsNewTrick(clip) ? trickAmpScale : 1.0);
+        if (adv < 0.05) adv = 0.05;
+        return Math.Max(0.35, d.Duration / adv);
+    }
+
+    private bool CanStartAmbientTrick()
+    {
+        return !yarnMode && !dragging && !dragPending && !stayPutActive && !awayMode && !bioEffectiveSleep && !bioHoldInPlace
+            && !leftDown && pendingPaw == 0 && resumeHoldClock <= 0 && curClip != "loaf" && curClip != "leap"
+            && (curClip == "idle" || curClip == "sit" || curClip == "walk");
+    }
+
+    private List<string> BuildRandomTrickPool()
+    {
+        List<string> pool = new List<string>();
+        if (trickStretchEnabled) pool.Add("stretch");
+        if (trickMeowEnabled) pool.Add("meow");
+        if (trickRollEnabled) pool.Add("roll");
+        if (trickBellyEnabled) pool.Add("bellyRub");
+        if (trickTailEnabled) pool.Add("tailWag");
+        if (trickEatEnabled) pool.Add("eat");
+        if (trickScratchEnabled)
+        {
+            if (scratchMode == 1) pool.Add("scratchFront");
+            else if (scratchMode == 2) pool.Add("scratchBack");
+            else { pool.Add("scratchFront"); pool.Add("scratchBack"); }
+        }
+        if (trickPounceEnabled) pool.Add("pounce");
+        if (trickFaceWashEnabled) pool.Add("faceWash");
+        if (trickBunnyEnabled) pool.Add("bunnyKick");
+        if (trickSpinEnabled) pool.Add("spinFall");
+        if (trickPurrEnabled) pool.Add("purr360");
+        if (trickYawnEnabled) pool.Add("yawnStretch");
+        return pool;
+    }
+
+    private void StartLeapToward(double tx, double ty, bool isDemo)
+    {
+        double ang = rng.NextDouble() * Math.PI * 2.0;
+        double rad = (55 + rng.NextDouble() * 65) * s;
+        double lx = tx + Math.Cos(ang) * rad, ly = ty + Math.Sin(ang) * rad;
+        Rectangle wa = Screen.FromPoint(new Point((int)tx, (int)ty)).WorkingArea;
+        lx = Math.Min(wa.Right - 95 * s, Math.Max(wa.Left + 95 * s, lx));
+        ly = Math.Min(wa.Bottom - 85 * s, Math.Max(wa.Top + 135 * s, ly));
+
+        leapStartX = posX; leapStartY = posY;
+        leapLandX = lx; leapLandY = ly;
+        double dxL = lx - posX, dyL = ly - posY;
+        if (dxL * dxL + dyL * dyL > 9) heading = WrapAngle(Math.Atan2(dxL, dyL));
+        velX = 0; velY = 0; leapLiftPx = 0;
+        walkStartTimer = 0; walkOffTimer = 0; runHoldTimer = 0;
+        SetClip("leap"); clipClock = 0; idleClock = 0;
+        resumeHoldClock = 6.0;
+        PreloadCurrentClipFrames();
+        ShowBubble(isDemo ? "看我一跃！" : "喵！飞过去找你~", 1.5);
     }
 
     private void UpdateYarn(double dt)
@@ -1174,26 +1300,24 @@ internal class PetAppContext : ApplicationContext
             }
         }
 
-        // Scheduled paw strike lands ~0.14s into paw animation
+        // Scheduled paw strike lands ~0.14s into paw animation (negative initial timer delays heavy tricks to exact impact phase)
         if (yarnKickPending)
         {
             yarnKickTimer += dt;
             if (yarnKickTimer >= 0.14)
             {
                 yarnKickPending = false;
-                double floorX = yarnHomeX + ballOffX, floorY = yarnHomeY + ballOffY;
-                double catGX = posX - Math.Sin(heading) * (42 * s);
-                double catGY = posY + (86 - Math.Cos(heading) * 26) * s;
-                double dx = floorX - catGX, dy = (floorY - catGY) * 1.6;
-                double len = Math.Sqrt(dx * dx + dy * dy);
-                double dirX = len > 1e-3 ? dx / len : Math.Sin(heading), dirY = len > 1e-3 ? dy / len : Math.Cos(heading);
-                double ang = (rng.NextDouble() - 0.5) * 1.1;
-                double ca = Math.Cos(ang), sa = Math.Sin(ang);
-                double rx = dirX * ca - dirY * sa, ry = dirX * sa + dirY * ca;
-                double kickV = (250 + rng.NextDouble() * 110) * s * yarnKickStr;
-                ballVx += rx * kickV; ballVy += ry * kickV;
-                double hopV = (135 + rng.NextDouble() * 60) * s * yarnKickStr;
-                if (hopV > ballVz) ballVz = hopV;
+                FireYarnKickImpulse(yarnKickStr);
+            }
+        }
+        for (int ki = delayedYarnKicks.Count - 1; ki >= 0; ki--)
+        {
+            delayedYarnKicks[ki].Rem -= dt;
+            if (delayedYarnKicks[ki].Rem <= 0)
+            {
+                double kstr = delayedYarnKicks[ki].Str;
+                delayedYarnKicks.RemoveAt(ki);
+                FireYarnKickImpulse(kstr);
             }
         }
 
@@ -1384,7 +1508,9 @@ internal class PetAppContext : ApplicationContext
         double distToMouse = Math.Sqrt(curDx * curDx + curDy * curDy);
 
         if (bioForceSleepTimer > 0) bioForceSleepTimer = Math.Max(0, bioForceSleepTimer - dt);
+        double prevMealPlay = bioMealPlayTimer;
         if (bioMealPlayTimer > 0) bioMealPlayTimer = Math.Max(0, bioMealPlayTimer - dt);
+        if (prevMealPlay > 0 && bioMealPlayTimer <= 0) pendingPostMealWash = true;
 
         bool wantBioSleep = (bioEnabled && (bioPhase == "sleep" || bioPhase == "nap")) || bioForceSleepTimer > 0;
         if (wantBioSleep && bioMealPlayTimer <= 0)
@@ -1406,6 +1532,7 @@ internal class PetAppContext : ApplicationContext
             if (!prevSleep) { bioRestX = posX; bioRestY = posY; bioRestClock = 0; }
         }
         bioHoldInPlace = bioMealPlayTimer > 0 && !dragging && !yarnMode;
+        if (prevSleep && !bioEffectiveSleep && bioEnabled && !yarnMode && !dragging) bioJustWokePending = true;
 
         // Pet stat drift (real elapsed time rates; sleeping recovers energy)
         double hr = dt / 3600.0;
@@ -1464,6 +1591,7 @@ internal class PetAppContext : ApplicationContext
         double now = Environment.TickCount / 1000.0;
         if (now - lastSwatClock < 0.13) return;
         lastSwatClock = now;
+        if (curClip == "loaf") { loafCooldown = 18.0; loafMinHoldTimer = 0; mouseStillSec = 0; }
         string target;
         if (kind == 1)
         {
@@ -1499,13 +1627,34 @@ internal class PetAppContext : ApplicationContext
             if (catVisible) EnterYarnMode(px, py);
         }
         if (resumeHoldClock > 0) resumeHoldClock = Math.Max(0, resumeHoldClock - dt);
+        if (leapCooldown > 0) leapCooldown = Math.Max(0, leapCooldown - dt);
+        if (leapSlowWalkTimer > 0) leapSlowWalkTimer = Math.Max(0, leapSlowWalkTimer - dt);
+        if (loafCooldown > 0) loafCooldown = Math.Max(0, loafCooldown - dt);
+        if (loafMinHoldTimer > 0) loafMinHoldTimer = Math.Max(0, loafMinHoldTimer - dt);
         if (pendingDemoClip != null)
         {
             string dc = pendingDemoClip; pendingDemoClip = null;
             if (yarnMode) ExitYarnMode(false);
-            resumeHoldClock = 0;
-            SetClip(dc); clipClock = 0; idleClock = 0; PreloadCurrentClipFrames();
-            if (dc != "walk" && dc != "run") resumeHoldClock = ActionFx.IsNewTrick(dc) ? 0.05 : 0.85;
+            if (dragging || dragPending) CancelDragState();
+            stayPutActive = false; awayMode = false; resumeHoldClock = 0;
+            if (dc != "eat") { bioMealPlayTimer = 0; bioHoldInPlace = false; }
+            if (dc != "sleep" && dc != "lieDown") { bioForceSleepTimer = 0; bioSleepWakeGrace = Math.Max(bioSleepWakeGrace, 8); bioEffectiveSleep = false; }
+            if (dc == "leap")
+            {
+                Native.POINT dmp; Native.GetCursorPos(out dmp);
+                StartLeapToward(dmp.X, dmp.Y, true);
+            }
+            else
+            {
+                SetClip(dc); clipClock = 0; idleClock = 0; PreloadCurrentClipFrames();
+                if (dc == "loaf")
+                {
+                    loafMinHoldTimer = 5.0; mouseStillSec = 0; loafCooldown = 0;
+                    ShowBubble("揣手手，变成小面包~", 2.2);
+                }
+                else if (dc != "walk" && dc != "run")
+                    resumeHoldClock = ActionFx.IsNewTrick(dc) ? (TrickHoldSeconds(dc) + 0.05) : 0.85;
+            }
         }
 
         if (pendingHeadPat)
@@ -1513,9 +1662,19 @@ internal class PetAppContext : ApplicationContext
             pendingHeadPat = false;
             if (!yarnMode && !dragging)
             {
-                resumeHoldClock = 1.05; idleClock = 0;
-                SetClip("meow"); PreloadCurrentClipFrames();
-                ShowBubble("喵~ 好舒服呀", 1.8);
+                idleClock = 0;
+                if (trickPurrEnabled && rng.NextDouble() < 0.30)
+                {
+                    SetClip("purr360"); PreloadCurrentClipFrames();
+                    resumeHoldClock = TrickHoldSeconds("purr360") + 0.05;
+                    ShowBubble("咕噜咕噜~ 开心转圈圈", 2.0);
+                }
+                else
+                {
+                    resumeHoldClock = 1.05;
+                    SetClip("meow"); PreloadCurrentClipFrames();
+                    ShowBubble("喵~ 好舒服呀", 1.8);
+                }
                 petMood = Math.Min(100, petMood + 7); AddPetXp(2);
                 bioSleepWakeGrace = Math.Max(bioSleepWakeGrace, 8.0);
             }
@@ -1546,6 +1705,46 @@ internal class PetAppContext : ApplicationContext
         smMouseSpeed += (mouseSpeed - smMouseSpeed) * (1.0 - Math.Exp(-dt / 0.09));
 
         UpdateBioPet(dt, mp.X, mp.Y);
+
+        double mdxCat = mp.X - posX, mdyCat = mp.Y - posY;
+        double trueMouseDist = Math.Sqrt(mdxCat * mdxCat + mdyCat * mdyCat);
+        if (stillAnchorX < -100000 || Math.Sqrt((mp.X - stillAnchorX) * (mp.X - stillAnchorX) + (mp.Y - stillAnchorY) * (mp.Y - stillAnchorY)) > 22 * s)
+        { stillAnchorX = mp.X; stillAnchorY = mp.Y; mouseStillSec = 0; }
+        else mouseStillSec += dt;
+        if (yarnMode || dragging || awayMode || bioEffectiveSleep || bioHoldInPlace || curClip == "leap")
+        { mouseStillSec = 0; if (curClip != "loaf") loafCooldown = Math.Max(loafCooldown, 3.0); }
+
+        if (pendingPostMealWash)
+        {
+            pendingPostMealWash = false;
+            if (trickFaceWashEnabled && !yarnMode && !dragging && !bioEffectiveSleep && !bioHoldInPlace && curClip == "eat")
+            {
+                SetClip("faceWash"); clipClock = 0; idleClock = 0;
+                resumeHoldClock = TrickHoldSeconds("faceWash") + 0.1;
+                PreloadCurrentClipFrames();
+                ShowBubble("吃饱啦，洗把脸~", 2.0);
+            }
+        }
+        if (bioJustWokePending)
+        {
+            bioJustWokePending = false;
+            if (trickYawnEnabled && !yarnMode && !dragging && !bioEffectiveSleep)
+            {
+                SetClip("wake"); clipClock = 0; idleClock = 0;
+                resumeHoldClock = TrickHoldSeconds("wake") + 0.1;
+                PreloadCurrentClipFrames();
+            }
+        }
+        if (trueMouseDist < 0.7 * leapMinDist * s) leapFarExcursionRolled = false;
+        else if (!leapFarExcursionRolled && trueMouseDist >= leapMinDist * s)
+        {
+            leapFarExcursionRolled = true;
+            if (trickLeapEnabled && leapCooldown <= 0 && CanStartAmbientTrick())
+            {
+                if (rng.NextDouble() < leapProb) StartLeapToward(mp.X, mp.Y, false);
+                else leapCooldown = 3.0;
+            }
+        }
 
         if (dragPending && !dragging)
         {
@@ -1592,7 +1791,17 @@ internal class PetAppContext : ApplicationContext
         if (returnEaseClock > 0) returnEaseClock = Math.Max(0, returnEaseClock - dt);
 
         double targetX, targetY, deadZone, maxSpd, gain, tauAcc;
-        if (dragging)
+        if (curClip == "leap" && !dragging)
+        {
+            targetX = posX; targetY = posY;
+            deadZone = 0; maxSpd = 0; gain = 0; tauAcc = 0.1;
+        }
+        else if (curClip == "loaf" && !dragging)
+        {
+            targetX = posX; targetY = posY;
+            deadZone = 5 * s; maxSpd = 20 * s; gain = 4.0; tauAcc = 0.2;
+        }
+        else if (dragging)
         {
             targetX = dragTargetX; targetY = dragTargetY;
             deadZone = 0; maxSpd = 3600 * s; gain = 20 * followGainScale; tauAcc = 0.05 * smoothTauScale;
@@ -1630,9 +1839,10 @@ internal class PetAppContext : ApplicationContext
             targetY = awayMode ? awaySpotY : mp.Y;
             deadZone = awayMode ? 12 * s : 24 * s;
             if (awayMode) { maxSpd = awaySpeedBase * s; gain = 3.0; }
+            else if (leapSlowWalkTimer > 0) { maxSpd = Math.Min(maxSpeedBase * s, 95 * s); gain = 3.0; tauAcc = 0.18 * smoothTauScale; }
             else if (returnEaseClock > 0) { maxSpd = Math.Max(180, Math.Min(maxSpeedBase, awaySpeedBase * 1.2)) * s; gain = 4.2 * followGainScale; }
             else { maxSpd = maxSpeedBase * s; gain = 6.5 * followGainScale; }
-            tauAcc = (awayMode ? 0.15 : 0.09) * smoothTauScale;
+            tauAcc = (awayMode ? 0.15 : (leapSlowWalkTimer > 0 ? 0.18 : 0.09)) * smoothTauScale;
         }
         double tdx = targetX - posX, tdy = targetY - posY;
         double distT = Math.Sqrt(tdx * tdx + tdy * tdy);
@@ -1697,18 +1907,53 @@ internal class PetAppContext : ApplicationContext
         else if (curClip == "run") targetHz = Math.Min(2.5, Math.Max(1.2, speed / (110 * s)));
         curGaitHz += (targetHz - curGaitHz) * (1.0 - Math.Exp(-dt / 0.12));
         double gaitAdv = (curClip == "walk") ? curGaitHz * 0.72 : (curClip == "run" ? curGaitHz * 0.44 : 1.0);
-        if (curClip != "walk" && curClip != "run") gaitAdv *= animSpeedScale;
-        if (ActionFx.IsNewTrick(curClip)) gaitAdv *= trickAmpScale;
+        if (curClip == "leap") gaitAdv = 1.0;
+        else
+        {
+            if (curClip != "walk" && curClip != "run") gaitAdv *= animSpeedScale;
+            if (ActionFx.IsNewTrick(curClip)) gaitAdv *= trickAmpScale;
+        }
         clipClock += dt * gaitAdv;
+
+        // Deterministic leap trajectory matching the baked pose phases (feet planted 0-0.20 & cushion 0.60-0.78)
+        if (curClip == "leap" && !dragging)
+        {
+            double uL = clipClock / Math.Max(0.05, Clips.All["leap"].Duration);
+            if (uL < 0.20) { posX = leapStartX; posY = leapStartY; leapLiftPx = 0; }
+            else if (uL < 0.60)
+            {
+                double tAir = (uL - 0.20) / 0.40;
+                posX = leapStartX + (leapLandX - leapStartX) * tAir;
+                posY = leapStartY + (leapLandY - leapStartY) * tAir;
+                leapLiftPx = Math.Sin(Math.PI * tAir) * 62.0 * s;
+            }
+            else { posX = leapLandX; posY = leapLandY; leapLiftPx = 0; }
+            velX = 0; velY = 0; vx = 0; vy = 0; speed = 0;
+        }
+        else if (leapLiftPx != 0) leapLiftPx = 0;
 
         if (oneShot)
         {
             double scaledT = clipClock * def.Speed;
-            bool finished = scaledT >= def.Duration;
-            bool breakByMove = !bioHoldInPlace && !bioEffectiveSleep && !yarnMode && resumeHoldClock <= 0 && !awayMode && !IsPaw(curClip) && curClip != "lieDown" && (!ActionFx.IsNewTrick(curClip) || distCursor > 280 * s) && (distCursor > 125 * s || speed > 1000 * s);
+            bool finished = (curClip == "leap") ? (clipClock >= def.Duration * 0.78) : (scaledT >= def.Duration);
+            bool breakByMove = curClip != "leap" && !bioHoldInPlace && !bioEffectiveSleep && !yarnMode && resumeHoldClock <= 0 && !awayMode && !IsPaw(curClip) && curClip != "lieDown" && (!ActionFx.IsNewTrick(curClip) || distCursor > 280 * s) && (distCursor > 125 * s || speed > 1000 * s);
             if (finished || breakByMove)
             {
-                if (finished && curClip == "eat" && bioHoldInPlace && bioMealPlayTimer > 0.6)
+                if (finished && curClip == "leap")
+                {
+                    leapLiftPx = 0;
+                    leapSlowWalkTimer = 3.0; leapCooldown = 9.0;
+                    resumeHoldClock = 0; returnEaseClock = 0;
+                    SetClip("walk"); idleClock = 0; PreloadCurrentClipFrames();
+                }
+                else if (finished && curClip == "wake" && trickYawnEnabled && !bioEffectiveSleep && !yarnMode && !awayMode)
+                {
+                    SetClip("yawnStretch"); clipClock = 0; idleClock = 0;
+                    resumeHoldClock = TrickHoldSeconds("yawnStretch") + 0.1;
+                    PreloadCurrentClipFrames();
+                    ShowBubble("喵呜——伸个懒腰", 2.0);
+                }
+                else if (finished && curClip == "eat" && bioHoldInPlace && bioMealPlayTimer > 0.6)
                 {
                     // During a meal hold, replay eating seamlessly without flashing back to sit
                     clipClock = 0;
@@ -1748,23 +1993,54 @@ internal class PetAppContext : ApplicationContext
                     yarnPlayTimer = 0;
                     nextYarnSwat = (1.8 + rng.NextDouble() * 1.4) * yarnTempoScale;
                     double rPick = rng.NextDouble();
-                    if (rPick < 0.80)
+                    double pPounce = trickPounceEnabled ? 0.14 : 0.0;
+                    double pBunny = trickBunnyEnabled ? 0.12 : 0.0;
+                    double speedTrick = Math.Max(0.25, animSpeedScale * trickAmpScale);
+                    if (rPick < pPounce)
                     {
-                        string pk = (pawAltToggle % 2 == 0) ? "pawLeft" : "pawRight";
-                        if (rPick < 0.18) pk = "pawBoth";
-                        pawAltToggle++;
-                        curClip = pk; clipClock = 0; PreloadCurrentClipFrames();
-                        yarnKickPending = true; yarnKickTimer = 0; yarnKickStr = (pk == "pawBoth" ? 1.4 : 1.05);
+                        // Twisting-butt pounce: paws slam floor around phase A=0.54 -> sync yarn impulse to exact contact frame
+                        SetClip("pounce"); clipClock = 0; PreloadCurrentClipFrames();
+                        double impactSec = 0.54 * Clips.All["pounce"].Duration / speedTrick;
+                        yarnKickPending = true; yarnKickTimer = 0.14 - impactSec; yarnKickStr = 1.65;
+                        nextYarnSwat = (Clips.All["pounce"].Duration / speedTrick) + 0.6;
+                        ShowBubble("扭屁股——扑！", 1.5);
                         dbgSwatCount++;
                     }
-                    else if (rPick < 0.90)
+                    else if (rPick < pPounce + pBunny)
                     {
-                        nextYarnSwat = 1.5 + rng.NextDouble() * 1.0;
-                        SetClip("meow"); clipClock = 0; PreloadCurrentClipFrames();
+                        // Bunny kick: rhythmic hind-leg peaks at A=0.25, 0.35, 0.45, 0.55 (2.5s duration)
+                        SetClip("bunnyKick"); clipClock = 0; PreloadCurrentClipFrames();
+                        delayedYarnKicks.Clear();
+                        double durB = Clips.All["bunnyKick"].Duration;
+                        double[] peaks = { 0.25, 0.35, 0.45, 0.55 };
+                        double[] strs = { 0.9, 1.05, 1.2, 1.4 };
+                        for (int pi = 0; pi < peaks.Length; pi++)
+                            delayedYarnKicks.Add(new PendingYarnKick(peaks[pi] * durB / speedTrick - 0.05, strs[pi]));
+                        nextYarnSwat = (durB / speedTrick) + 0.5;
+                        ShowBubble("抱住球兔兔蹬！", 1.8);
+                        dbgSwatCount++;
                     }
                     else
                     {
-                        SetClip("stretch"); clipClock = 0; PreloadCurrentClipFrames();
+                        double r2 = (rPick - pPounce - pBunny) / Math.Max(0.01, 1.0 - pPounce - pBunny);
+                        if (r2 < 0.80)
+                        {
+                            string pk = (pawAltToggle % 2 == 0) ? "pawLeft" : "pawRight";
+                            if (r2 < 0.18) pk = "pawBoth";
+                            pawAltToggle++;
+                            curClip = pk; clipClock = 0; PreloadCurrentClipFrames();
+                            yarnKickPending = true; yarnKickTimer = 0; yarnKickStr = (pk == "pawBoth" ? 1.4 : 1.05);
+                            dbgSwatCount++;
+                        }
+                        else if (r2 < 0.90)
+                        {
+                            nextYarnSwat = 1.5 + rng.NextDouble() * 1.0;
+                            SetClip("meow"); clipClock = 0; PreloadCurrentClipFrames();
+                        }
+                        else
+                        {
+                            SetClip("stretch"); clipClock = 0; PreloadCurrentClipFrames();
+                        }
                     }
                 }
             }
@@ -1789,6 +2065,17 @@ internal class PetAppContext : ApplicationContext
             else if (curClip == "lieDown" && clipClock > 2.2)
             { SetClip("sleep"); clipClock = 0; PreloadCurrentClipFrames(); }
         }
+        else if (!dragging && curClip == "loaf")
+        {
+            idleClock = 0; walkStartTimer = 0; walkOffTimer = 0; runHoldTimer = 0;
+            bool wantStopLoaf = leftDown || awayMode || clipClock >= 30.0;
+            if (!wantStopLoaf && loafMinHoldTimer <= 0 && (trueMouseDist > 115 * s || smMouseSpeed > 320 * s)) wantStopLoaf = true;
+            if (wantStopLoaf)
+            {
+                loafCooldown = 18.0; mouseStillSec = 0; loafMinHoldTimer = 0;
+                SetClip(trueMouseDist > 32 * s ? "walk" : "sit"); idleClock = 0; PreloadCurrentClipFrames();
+            }
+        }
         else if (!dragging)
         {
             idleClock += dt;
@@ -1805,11 +2092,11 @@ internal class PetAppContext : ApplicationContext
             }
             else if (curClip == "run")
             {
-                if (speed < 400 * s || awayMode) SetClip("walk");
+                if (speed < 400 * s || awayMode || leapSlowWalkTimer > 0) SetClip("walk");
             }
             else if (curClip == "walk")
             {
-                if (runHoldTimer > 0.14) { SetClip("run"); idleClock = 0; }
+                if (runHoldTimer > 0.14 && leapSlowWalkTimer <= 0) { SetClip("run"); idleClock = 0; }
                 else if (walkOffTimer > 0.14) { SetClip("idle"); idleClock = 0; walkOffTimer = 0; }
             }
             else
@@ -1841,6 +2128,14 @@ internal class PetAppContext : ApplicationContext
             }
             else
             {
+                if (leapSlowWalkTimer > 0 && trueMouseDist < 42 * s) leapSlowWalkTimer = 0;
+                if (trickLoafEnabled && loafCooldown <= 0 && curClip == "sit" && mouseStillSec >= loafStillSec && resumeHoldClock <= 0 && !leftDown && leapSlowWalkTimer <= 0)
+                {
+                    loafMinHoldTimer = 4.0; mouseStillSec = 0;
+                    SetClip("loaf"); clipClock = 0; idleClock = 0;
+                    PreloadCurrentClipFrames();
+                    ShowBubble("揣手手，变成小面包~", 2.2);
+                }
                 if (curClip == "sit" || curClip == "sleep")
                 {
                     if (distCursor > 36 * s || smMouseSpeed > 220 * s) { SetClip("walk"); idleClock = 0; PreloadCurrentClipFrames(); }
@@ -1852,22 +2147,24 @@ internal class PetAppContext : ApplicationContext
                 if (randomTrickEnabled && randomClock > randomTrickSec && (curClip == "idle" || curClip == "sit"))
                 {
                     randomClock = 0;
-                    List<string> pool = new List<string>();
-                    if (trickStretchEnabled) pool.Add("stretch");
-                    if (trickMeowEnabled) pool.Add("meow");
-                    if (trickRollEnabled) pool.Add("roll");
-                    if (trickBellyEnabled) pool.Add("bellyRub");
-                    if (trickTailEnabled) pool.Add("tailWag");
-                    if (trickEatEnabled) pool.Add("eat");
+                    List<string> pool = BuildRandomTrickPool();
                     if (pool.Count > 0)
                     {
                         string pickT = pool[rng.Next(pool.Count)];
                         curClip = pickT; clipClock = 0; idleClock = 0;
+                        resumeHoldClock = TrickHoldSeconds(pickT) + 0.1;
                         PreloadCurrentClipFrames();
                         if (pickT == "roll") ShowBubble("在地上打个滚~", 1.8);
                         else if (pickT == "bellyRub") ShowBubble("摸摸小肚肚~", 2.0);
                         else if (pickT == "tailWag") ShowBubble("尾巴摇摇~", 1.6);
                         else if (pickT == "eat") ShowBubble("开饭啦，咔哧咔哧", 2.0);
+                        else if (pickT == "scratchFront" || pickT == "scratchBack") ShowBubble("挠挠头，有点痒~", 2.0);
+                        else if (pickT == "pounce") ShowBubble("扭屁股——扑！", 2.0);
+                        else if (pickT == "faceWash") ShowBubble("舔爪爪洗脸脸~", 2.0);
+                        else if (pickT == "bunnyKick") ShowBubble("兔兔蹬！嘿咻", 2.0);
+                        else if (pickT == "spinFall") ShowBubble("转晕啦……咕噜噜", 2.2);
+                        else if (pickT == "purr360") ShowBubble("开心到转圈圈~", 2.0);
+                        else if (pickT == "yawnStretch") ShowBubble("喵呜——好困伸懒腰", 2.0);
                     }
                 }
             }
@@ -2027,7 +2324,10 @@ internal class PetAppContext : ApplicationContext
         catch (Exception ex) { Log("BioTest err " + ex.Message); Environment.Exit(3); }
     }
 
-    internal void StartActionsTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { RunActionsAutoTest(dir); }); }
+    internal void StartActionsTestExternal(string dir)
+    {
+        ThreadPool.QueueUserWorkItem(delegate { RunActionsAutoTest(dir); });
+    }
 
     private void RunActionsAutoTest(string dir)
     {
@@ -2036,74 +2336,106 @@ internal class PetAppContext : ApplicationContext
             Directory.CreateDirectory(dir);
             Thread.Sleep(1200);
             byte[] origSettings = File.Exists(settingsFile) ? File.ReadAllBytes(settingsFile) : null;
+            Native.POINT origCursor = new Native.POINT(); Native.GetCursorPos(out origCursor);
             win.Invoke(new Action(delegate
             {
                 trickAmpScale = 1.0; animSpeedScale = 1.0;
                 trickRollEnabled = true; trickBellyEnabled = true; trickTailEnabled = true;
             }));
 
-            string[] tricks = { "roll", "bellyRub", "tailWag", "eat" };
-            double[] durs = { 2.6, 2.8, 2.4, 2.8 };
-            bool framesOk = true, nativeFrameModeOk = true, allDirsOk = true;
-            Bitmap sheet = new Bitmap(300 * 6, 300 * tricks.Length, PixelFormat.Format32bppArgb);
-            using (Graphics sg = Graphics.FromImage(sheet))
+            string[] newClips = { "scratchFront", "scratchBack", "leap", "pounce", "faceWash", "loaf", "yawnStretch", "bunnyKick", "purr360", "spinFall" };
+            bool allDirsOk = true, nativeFrameModeOk = true, sheetContentOk = true;
+
+            // Complete PNG sequence verification across all 3 coats and all baked directions
+            string[] coatsAll = { "white", "black", "orange" };
+            foreach (string nc in newClips)
             {
-                sg.Clear(Color.FromArgb(235, 237, 240));
-                sg.SmoothingMode = SmoothingMode.AntiAlias;
-                for (int t = 0; t < tricks.Length; t++)
-                {
-                    if (ActionFx.IsProcedural(tricks[t])) nativeFrameModeOk = false;
-                    ClipDef cd = Clips.All[tricks[t]];
-                    // Verify complete PNG sequence exists for all 4 baked directions and all 3 coats
-                    string[] coatsAll = { "white", "black", "orange" };
-                    for (int c = 0; c < coatsAll.Length; c++)
-                        for (int dd = 0; dd < 4; dd++)
-                            for (int fi = 0; fi < cd.Count; fi++)
-                            {
-                                string fp = Path.Combine(framesDir, coatsAll[c], string.Format("{0}_{1}_{2}.png", tricks[t], dd * 2, fi));
-                                if (!File.Exists(fp)) allDirsOk = false;
-                            }
-
-                    for (int k = 0; k < 6; k++)
-                    {
-                        int idx = (int)(((k + 0.5) / 6.0) * cd.Count);
-                        if (idx >= cd.Count) idx = cd.Count - 1;
-                        int d8 = (k % 3 == 2) ? 6 : 2;
-                        int dn = (cd.NDirs == 4) ? (d8 & ~1) : d8;
-                        string fp = Path.Combine(framesDir, coat, string.Format("{0}_{1}_{2}.png", tricks[t], dn, idx));
-                        if (!File.Exists(fp)) { framesOk = false; continue; }
-                        using (Bitmap bmp = new Bitmap(fp))
+                if (ActionFx.IsProcedural(nc)) nativeFrameModeOk = false;
+                ClipDef cd = Clips.All[nc];
+                foreach (string c in coatsAll)
+                    for (int d8 = 0; d8 < 8; d8 += (cd.NDirs == 4 ? 2 : 1))
+                        for (int fi = 0; fi < cd.Count; fi++)
                         {
-                            GraphicsState gs = sg.Save();
-                            sg.TranslateTransform(k * 300f, t * 300f);
-                            sg.DrawImage(bmp, 0, 0, 300, 300);
-                            sg.Restore(gs);
+                            string fp = Path.Combine(framesDir, c, string.Format("{0}_{1}_{2}.png", nc, d8, fi));
+                            if (!File.Exists(fp)) allDirsOk = false;
+                        }
+            }
 
-                            Bitmap cell = new Bitmap(300, 300);
-                            using (Graphics cg = Graphics.FromImage(cell))
+            // Contact sheets from disk PNGs (white front/side, plus black & orange sheets for docs)
+            string[,] sheetCoatDir = { { "white", "0" }, { "white", "2" }, { "black", "0" }, { "orange", "2" } };
+            string[] sheetNames = { "more10_white_dir0.png", "more10_white_dir2.png", "more10_black_dir0.png", "more10_orange_dir2.png" };
+            const int colsS = 10, cellS = 200;
+            for (int sh = 0; sh < 4; sh++)
+            {
+                string sc = sheetCoatDir[sh, 0]; int sd = int.Parse(sheetCoatDir[sh, 1]);
+                using (Bitmap sheetB = new Bitmap(colsS * cellS, newClips.Length * cellS))
+                using (Graphics sg = Graphics.FromImage(sheetB))
+                {
+                    sg.Clear(Color.FromArgb(242, 244, 248));
+                    sg.SmoothingMode = SmoothingMode.AntiAlias;
+                    for (int t = 0; t < newClips.Length; t++)
+                    {
+                        ClipDef cd = Clips.All[newClips[t]];
+                        int dn = cd.NDirs == 4 ? (sd & ~1) : sd;
+                        for (int k = 0; k < colsS; k++)
+                        {
+                            int idx = Math.Min(cd.Count - 1, (k * cd.Count) / colsS);
+                            string fp = Path.Combine(framesDir, sc, string.Format("{0}_{1}_{2}.png", newClips[t], dn, idx));
+                            using (Bitmap bmp = new Bitmap(fp))
                             {
-                                cg.Clear(Color.FromArgb(235, 237, 240));
-                                cg.DrawImage(bmp, 0, 0, 300, 300);
-                            }
-                            int nonBg = 0;
-                            for (int yy = 30; yy < 295; yy += 5)
-                                for (int xx = 5; xx < 295; xx += 5)
+                                sg.DrawImage(bmp, k * cellS, t * cellS, cellS, cellS);
+                                int opq = 0;
+                                using (Bitmap th = new Bitmap(bmp, 60, 60))
                                 {
-                                    Color cc = cell.GetPixel(xx, yy);
-                                    if (Math.Abs(cc.R - 235) + Math.Abs(cc.G - 237) + Math.Abs(cc.B - 240) > 18) nonBg++;
+                                    for (int yy = 4; yy < 58; yy += 4)
+                                        for (int xx = 4; xx < 58; xx += 4)
+                                            if (th.GetPixel(xx, yy).A > 40) opq++;
+                                    if (opq < 10) sheetContentOk = false;
                                 }
-                            cell.Dispose();
-                            if (nonBg < 120) framesOk = false;
+                            }
                         }
                     }
+                    sheetB.Save(Path.Combine(dir, sheetNames[sh]), ImageFormat.Png);
                 }
             }
-            string sheetPath = Path.Combine(dir, "new_actions_sheet.png");
-            sheet.Save(sheetPath, ImageFormat.Png);
-            sheet.Dispose();
 
-            // Live desktop playback + natural transition check for each new action
-            bool allEntered = true, allExited = true, allRendered = true;
+            // Live desktop playback + natural transition check (legacy 4 + new non-loop tricks)
+            string[] tricks = { "roll", "bellyRub", "tailWag", "eat", "scratchFront", "scratchBack", "pounce", "faceWash", "yawnStretch", "bunnyKick", "purr360", "spinFall" };
+            double[] durs = new double[tricks.Length];
+            for (int i = 0; i < tricks.Length; i++)
+            {
+                ClipDef cd = Clips.All[tricks[i]];
+                durs[i] = cd.Duration / (cd.Speed * animSpeedScale * (ActionFx.IsNewTrick(tricks[i]) ? trickAmpScale : 1.0));
+            }
+            bool framesOk = sheetContentOk, allEntered = true, allExited = true, allRendered = true;
+            // Build a legacy new_actions_sheet.png for backwards compatibility
+            using (Bitmap legacySheet = new Bitmap(300 * 6, 300 * 4))
+            using (Graphics lg = Graphics.FromImage(legacySheet))
+            {
+                lg.Clear(Color.FromArgb(235, 237, 240));
+                string[] l4 = { "roll", "bellyRub", "tailWag", "eat" };
+                for (int t = 0; t < 4; t++)
+                    for (int k = 0; k < 6; k++)
+                    {
+                        ClipDef cd = Clips.All[l4[t]];
+                        int d8 = (k % 3 == 2) ? 6 : 2; int dn = cd.NDirs == 4 ? (d8 & ~1) : d8;
+                        int idx = Math.Min(cd.Count - 1, (int)(((k + 0.5) / 6.0) * cd.Count));
+                        using (Bitmap b = new Bitmap(Path.Combine(framesDir, coat, string.Format("{0}_{1}_{2}.png", l4[t], dn, idx))))
+                            lg.DrawImage(b, k * 300, t * 300, 300, 300);
+                    }
+                legacySheet.Save(Path.Combine(dir, "new_actions_sheet.png"), ImageFormat.Png);
+            }
+
+            win.Invoke(new Action(delegate
+            {
+                bioEnabled = false; bioForceSleepTimer = 0; bioMealPlayTimer = 0; bioEffectiveSleep = false; bioHoldInPlace = false;
+                randomTrickEnabled = false; trickLoafEnabled = false; trickPurrEnabled = false;
+                Rectangle waS = Screen.PrimaryScreen.WorkingArea;
+                posX = waS.Left + waS.Width * 0.5; posY = waS.Top + waS.Height * 0.5;
+                Native.SetCursorPos((int)(posX + 30), (int)posY);
+            }));
+            Thread.Sleep(200);
+
             for (int t = 0; t < tricks.Length; t++)
             {
                 string clip = tricks[t];
@@ -2114,37 +2446,212 @@ internal class PetAppContext : ApplicationContext
                     stayPutActive = false;
                     pendingDemoClip = clip;
                 }));
-                Thread.Sleep(380);
+                Thread.Sleep(420);
                 string seen = "";
                 int pxSeen = 0;
-                string[] frameKeysSnap = new string[0];
-                win.Invoke(new Action(delegate { seen = curClip; pxSeen = (int)lastOpaquePixels; }));
+                win.Invoke(new Action(delegate
+                {
+                    seen = curClip; pxSeen = (int)lastOpaquePixels;
+                    try { canvas.Save(Path.Combine(dir, "live_" + clip + ".png"), ImageFormat.Png); } catch { }
+                }));
                 bool entered = (seen == clip) && pxSeen > 1500;
-                Thread.Sleep((int)((durs[t] + 0.75) * 1000));
+                Thread.Sleep((int)((durs[t] + 0.7) * 1000));
                 string after = "";
                 win.Invoke(new Action(delegate { after = curClip; }));
                 bool exited = (after != clip);
                 allEntered = allEntered && entered;
                 allExited = allExited && exited;
                 allRendered = allRendered && pxSeen > 1500;
-                Log("ActionsTest step " + clip + " entered=" + seen + " px=" + pxSeen + " after=" + after);
+                Log("ActionsTest step " + clip + " entered=" + seen + " px=" + pxSeen + " after=" + after + " ok=" + (entered && exited));
             }
 
-            // Toggle & playback speed persistence round-trip
+            // Loaf loop persistence + real cursor move exit
+            bool loafEnterOk = false, loafLoopOk = false, loafExitOk = false;
+            win.Invoke(new Action(delegate { pendingDemoClip = "loaf"; }));
+            Thread.Sleep(700);
+            win.Invoke(new Action(delegate { loafEnterOk = (curClip == "loaf" && lastOpaquePixels > 1500); }));
+            Thread.Sleep(4000); // > 1 full 3.6s loop duration
+            win.Invoke(new Action(delegate { loafLoopOk = (curClip == "loaf"); try { canvas.Save(Path.Combine(dir, "live_loaf.png"), ImageFormat.Png); } catch { } }));
+            win.Invoke(new Action(delegate { loafMinHoldTimer = 0; Native.SetCursorPos((int)(posX + 420 * s), (int)posY); }));
+            Thread.Sleep(500);
+            win.Invoke(new Action(delegate { loafExitOk = (curClip != "loaf"); }));
+            Log("LoafCheck enter=" + loafEnterOk + " loopPastCycle=" + loafLoopOk + " exitOnMove=" + loafExitOk);
+
+            // Leap trajectory physics & far-cursor probability trigger (prob=1) + slow walk recovery
+            bool leapTrigOk = false, leapAirLiftOk = false, leapMovedHorizOk = false, leapLandedOk = false, leapSlowWalkOk = false, leapZeroProbOk = false;
+            double maxLiftSeen = 0, leapOriginX = 0, leapOriginY = 0, landDistTouchdown = 9999;
+            Rectangle waL = Screen.PrimaryScreen.WorkingArea;
+            DateTime leapT0 = DateTime.Now;
+            win.Invoke(new Action(delegate
+            {
+                trickLoafEnabled = false; bioEnabled = false; randomTrickEnabled = false;
+                bioEffectiveSleep = false; bioHoldInPlace = false; bioMealPlayTimer = 0;
+                stayPutActive = false; awayMode = false; resumeHoldClock = 0;
+                posX = waL.Left + 140 * s; posY = waL.Top + waL.Height * 0.52;
+                velX = 0; velY = 0; SetClip("idle"); clipClock = 0;
+                leapMinDist = 380; leapProb = 1.0; leapCooldown = 0; leapFarExcursionRolled = false; leapSlowWalkTimer = 0;
+                leapOriginX = posX; leapOriginY = posY;
+                Native.SetCursorPos((int)(waL.Left + 140 * s + 620 * s), (int)posY);
+            }));
+            bool airShotSaved = false;
+            for (int k = 0; k < 36; k++) // ~2.5s at 70ms polling
+            {
+                Thread.Sleep(70);
+                win.Invoke(new Action(delegate
+                {
+                    if (curClip == "leap") leapTrigOk = true;
+                    if (leapLiftPx > maxLiftSeen) maxLiftSeen = leapLiftPx;
+                    double uNow = clipClock / Math.Max(0.05, Clips.All["leap"].Duration);
+                    if (!airShotSaved && curClip == "leap" && uNow >= 0.35 && uNow <= 0.52)
+                    {
+                        airShotSaved = true;
+                        try { canvas.Save(Path.Combine(dir, "live_leap_airborne.png"), ImageFormat.Png); } catch { }
+                    }
+                    // Touchdown check right at end of landing cushion (u ~ 0.77, before walk switch at u=0.78)
+                    if (curClip == "leap" && uNow >= 0.70 && uNow < 0.78)
+                    {
+                        double ddx = posX - leapLandX, ddy = posY - leapLandY;
+                        double dd = Math.Sqrt(ddx * ddx + ddy * ddy);
+                        if (dd < landDistTouchdown) landDistTouchdown = dd;
+                    }
+                    if (leapSlowWalkTimer > 0 && curClip == "walk" && leapLiftPx == 0) leapSlowWalkOk = true;
+                }));
+            }
+            win.Invoke(new Action(delegate
+            {
+                leapAirLiftOk = (maxLiftSeen > 45 * s);
+                double totalLandDist = Math.Sqrt((leapLandX - leapOriginX) * (leapLandX - leapOriginX) + (leapLandY - leapOriginY) * (leapLandY - leapOriginY));
+                leapMovedHorizOk = (totalLandDist > 180);
+                leapLandedOk = (landDistTouchdown < 4.0);
+            }));
+            // Zero probability never triggers
+            win.Invoke(new Action(delegate
+            {
+                leapProb = 0.0; leapCooldown = 0; leapFarExcursionRolled = false; resumeHoldClock = 0; leapSlowWalkTimer = 0;
+                SetClip("idle"); posX = waL.Left + 140 * s; velX = velY = 0;
+                Native.SetCursorPos((int)(waL.Left + 140 * s + 700 * s), (int)posY);
+            }));
+            Thread.Sleep(500);
+            win.Invoke(new Action(delegate { leapZeroProbOk = (curClip != "leap"); }));
+
+            // Scratch mode 3-way pool + post-meal wash + wake->yawn chain + yarn pounce/bunnyKick sync
+            bool scratchModeOk = false, postMealWashOk = false, wakeYawnOk = false, yarnPounceSyncOk = false, yarnBunnyKickSyncOk = false;
+            win.Invoke(new Action(delegate
+            {
+                scratchMode = 0; trickScratchEnabled = true;
+                List<string> p0 = BuildRandomTrickPool();
+                bool m0 = p0.Contains("scratchFront") && p0.Contains("scratchBack");
+                scratchMode = 1;
+                List<string> p1 = BuildRandomTrickPool();
+                bool m1 = p1.Contains("scratchFront") && !p1.Contains("scratchBack");
+                scratchMode = 2;
+                List<string> p2 = BuildRandomTrickPool();
+                bool m2 = !p2.Contains("scratchFront") && p2.Contains("scratchBack");
+                trickScratchEnabled = false;
+                List<string> p3 = BuildRandomTrickPool();
+                bool m3 = !p3.Contains("scratchFront") && !p3.Contains("scratchBack");
+                scratchModeOk = m0 && m1 && m2 && m3;
+
+                scratchMode = 0; trickScratchEnabled = true; trickFaceWashEnabled = true; trickYawnEnabled = true;
+                posX = waL.Left + waL.Width * 0.5; posY = waL.Top + waL.Height * 0.5; velX = velY = 0;
+                Native.SetCursorPos((int)(posX + 20), (int)posY);
+                resumeHoldClock = 0; loafCooldown = 30; leapCooldown = 30;
+                bioHoldInPlace = true; bioMealPlayTimer = 0.25;
+                SetClip("eat"); clipClock = 0; PreloadCurrentClipFrames();
+            }));
+            Thread.Sleep(700);
+            win.Invoke(new Action(delegate { postMealWashOk = (curClip == "faceWash"); }));
+
+            win.Invoke(new Action(delegate
+            {
+                bioEnabled = false; bioForceSleepTimer = 0; bioEffectiveSleep = false; bioHoldInPlace = false; bioMealPlayTimer = 0;
+                resumeHoldClock = 0; trickYawnEnabled = true; SetClip("wake"); clipClock = Clips.All["wake"].Duration / Clips.All["wake"].Speed - 0.25;
+            }));
+            Thread.Sleep(650);
+            win.Invoke(new Action(delegate { wakeYawnOk = (curClip == "yawnStretch"); }));
+
+            // Yarn pounce + bunnyKick phase-synced kicks
+            win.Invoke(new Action(delegate
+            {
+                pendingDemoClip = null; resumeHoldClock = 0; trickAmpScale = 1.0; animSpeedScale = 1.0;
+                EnterYarnMode(posX + 70 * s, posY + 20 * s);
+                yarnSettled = true; yarnTargetX = posX; yarnTargetY = posY; yarnPlayTimer = 0;
+                SetClip("pounce"); clipClock = 0; PreloadCurrentClipFrames();
+                double impactSec = 0.54 * Clips.All["pounce"].Duration;
+                yarnKickPending = true; yarnKickTimer = 0.14 - impactSec; yarnKickStr = 1.65;
+                delayedYarnKicks.Clear(); nextYarnSwat = 4.0; yarnPlayTimer = 0;
+            }));
+            string cMidPounce = "";
+            double preImpactMaxV = 0, postImpactMaxV = 0, lastPounceTime = 0;
+            DateTime pStart = DateTime.Now;
+            for (int k = 0; k < 30; k++) // ~2.55s sampling
+            {
+                Thread.Sleep(85);
+                win.Invoke(new Action(delegate
+                {
+                    double el = (DateTime.Now - pStart).TotalSeconds;
+                    if (el > 0.30 && el < 1.05)
+                    {
+                        double vPre = Math.Sqrt(ballVx * ballVx + ballVy * ballVy);
+                        if (vPre > preImpactMaxV) preImpactMaxV = vPre;
+                    }
+                    if (el >= 1.12 && el <= 1.75)
+                    {
+                        double vPost = Math.Sqrt(ballVx * ballVx + ballVy * ballVy) + ballVz;
+                        if (vPost > postImpactMaxV) postImpactMaxV = vPost;
+                    }
+                    if (el < 0.62) cMidPounce = curClip;
+                    if (curClip == "pounce") lastPounceTime = el;
+                }));
+            }
+            bool pounceBackToSit = false;
+            win.Invoke(new Action(delegate { pounceBackToSit = (curClip != "pounce"); }));
+            // Impulse must fire right after A=0.54 (~1.19s), NOT before touch; clip must play cleanly & return to sit
+            yarnPounceSyncOk = (cMidPounce == "pounce") && (preImpactMaxV < 160) && (postImpactMaxV > preImpactMaxV * 1.8 || postImpactMaxV > 260) && pounceBackToSit && lastPounceTime >= 1.8;
+            Log("PounceSync detail preV=" + preImpactMaxV.ToString("F1") + " postV=" + postImpactMaxV.ToString("F1") + " lastPounceT=" + lastPounceTime.ToString("F2") + " after=" + pounceBackToSit);
+
+            win.Invoke(new Action(delegate
+            {
+                SetClip("bunnyKick"); clipClock = 0; PreloadCurrentClipFrames();
+                delayedYarnKicks.Clear();
+                double[] peaks = { 0.25, 0.35, 0.45, 0.55 };
+                double[] strs = { 0.9, 1.05, 1.2, 1.4 };
+                for (int pi = 0; pi < peaks.Length; pi++) delayedYarnKicks.Add(new PendingYarnKick(peaks[pi] * 2.5, strs[pi]));
+                nextYarnSwat = 4.0; dbgMaxBallOff = 0;
+            }));
+            Thread.Sleep(2100);
+            win.Invoke(new Action(delegate { yarnBunnyKickSyncOk = (curClip == "bunnyKick" && dbgMaxBallOff > 15); }));
+            win.Invoke(new Action(delegate { ExitYarnMode(false); resumeHoldClock = 0; }));
+
+            // Persistence round-trip for new settings, then exact restore of user settings & cursor
             bool persistOk = false;
             win.Invoke(new Action(delegate
             {
-                trickRollEnabled = false; trickBellyEnabled = true; trickTailEnabled = false; trickEatEnabled = true; trickAmpScale = 1.35;
+                scratchMode = 2; trickLeapEnabled = false; trickBunnyEnabled = false; trickLoafEnabled = false;
+                leapMinDist = 610; leapProb = 0.65; loafStillSec = 17;
                 SaveSettings();
-                trickRollEnabled = true; trickTailEnabled = true; trickAmpScale = 1.0;
+                scratchMode = 0; trickLeapEnabled = true; leapMinDist = 450; leapProb = 0.35; loafStillSec = 12;
                 LoadSettings();
-                persistOk = (!trickRollEnabled && trickBellyEnabled && !trickTailEnabled && trickEatEnabled && Math.Abs(trickAmpScale - 1.35) < 0.001);
+                persistOk = (scratchMode == 2 && !trickLeapEnabled && !trickBunnyEnabled && !trickLoafEnabled
+                    && Math.Abs(leapMinDist - 610) < 0.01 && Math.Abs(leapProb - 0.65) < 0.01 && Math.Abs(loafStillSec - 17) < 0.01);
                 if (origSettings != null) File.WriteAllBytes(settingsFile, origSettings);
                 LoadSettings();
+                Native.SetCursorPos(origCursor.X, origCursor.Y);
+                SetClip("idle"); clipClock = 0; resumeHoldClock = 0;
+                RestoreCursorModeNow();
             }));
-            bool allOk = framesOk && allDirsOk && nativeFrameModeOk && allEntered && allExited && allRendered && persistOk;
-            Log(string.Format("ActionsSummary framesOk={0} allDirsOk={1} nativeFrameModeOk={2} allEntered={3} allExited={4} allRendered={5} persistOk={6} ALL_OK={7}",
-                framesOk, allDirsOk, nativeFrameModeOk, allEntered, allExited, allRendered, persistOk, allOk));
+            Thread.Sleep(150);
+
+            bool allOk = framesOk && allDirsOk && nativeFrameModeOk && allEntered && allExited && allRendered
+                && loafEnterOk && loafLoopOk && loafExitOk
+                && leapTrigOk && leapAirLiftOk && leapMovedHorizOk && leapLandedOk && leapSlowWalkOk && leapZeroProbOk
+                && scratchModeOk && postMealWashOk && wakeYawnOk && yarnPounceSyncOk && yarnBunnyKickSyncOk && persistOk;
+            Log(string.Format("ActionsSummary framesOk={0} allDirsOk={1} nativeFrameModeOk={2} allEntered={3} allExited={4} allRendered={5} persistOk={6} loaf={7}/{8}/{9} leap={10}/{11}/{12}/{13} slowWalk={14} zeroProb={15} scratchPool={16} postMealWash={17} wakeYawn={18} yarnPounce={19} yarnBunny={20} maxLift={21:F1} ALL_OK={22}",
+                framesOk, allDirsOk, nativeFrameModeOk, allEntered, allExited, allRendered, persistOk,
+                loafEnterOk, loafLoopOk, loafExitOk,
+                leapTrigOk, leapAirLiftOk, leapMovedHorizOk, leapLandedOk, leapSlowWalkOk, leapZeroProbOk,
+                scratchModeOk, postMealWashOk, wakeYawnOk, yarnPounceSyncOk, yarnBunnyKickSyncOk, maxLiftSeen, allOk));
+            Environment.Exit(allOk ? 0 : 2);
         }
         catch (Exception ex) { Log("ActionsTest err " + ex.Message); }
     }
@@ -2167,7 +2674,7 @@ internal class PetAppContext : ApplicationContext
 
             win.Invoke(new Action(delegate
             {
-                dragEnabled = true; dragReleaseMode = 0; dragHoldSec = 2.0;
+                dragEnabled = true; dragReleaseMode = 0; dragHoldSec = 2.0; trickPurrEnabled = false;
                 Rectangle wa = Screen.PrimaryScreen.WorkingArea;
                 posX = wa.Left + wa.Width * 0.5; posY = wa.Top + wa.Height * 0.55;
                 velX = 0; velY = 0; stayPutActive = false;
@@ -2383,10 +2890,12 @@ internal class PetAppContext : ApplicationContext
         {
             Thread.Sleep(1200);
             int tx = 0, ty = 0, tx2 = 0, ty2 = 0;
+            Rectangle waRect = Rectangle.Empty;
             win.Invoke(new Action(delegate
             {
                 // Force first summon onto secondary monitor (or non-primary monitor) to verify multi-screen coordinates
                 Rectangle wa = Screen.AllScreens.Length > 1 ? Screen.AllScreens[1].WorkingArea : Screen.PrimaryScreen.WorkingArea;
+                waRect = wa;
                 tx = (int)(wa.Left + wa.Width * 0.55);
                 ty = (int)(wa.Top + wa.Height * 0.5);
                 tx2 = (int)(wa.Left + wa.Width * 0.35);
@@ -2409,6 +2918,19 @@ internal class PetAppContext : ApplicationContext
             hu2 = CallFakeHotkeyDown(tx2, ty2, false);
             Thread.Sleep(450);
             win.Invoke(new Action(delegate { hx2 = yarnHomeX; hy2 = yarnHomeY; }));
+
+            // 2b) Click very close to TOP edge of that monitor -> ball must still land at exact click point (no 170px downward jump)
+            int txTop = (int)(waRect.Left + waRect.Width * 0.5), tyTop = waRect.Top + 42;
+            Thread.Sleep(500);
+            long hdTop = CallFakeHotkeyDown(txTop, tyTop, true), huTop = CallFakeHotkeyDown(txTop, tyTop, false);
+            Thread.Sleep(450);
+            double topHomeErr = 9999;
+            win.Invoke(new Action(delegate { topHomeErr = Math.Abs(yarnHomeX - txTop) + Math.Abs(yarnHomeY - tyTop); }));
+
+            // Return to main test spot
+            CallFakeHotkeyDown(tx2, ty2, true);
+            CallFakeHotkeyDown(tx2, ty2, false);
+            Thread.Sleep(600);
 
             // 3) Let it play ~7s at second spot, then click CAT BODY (must pass through and NOT exit)
             Thread.Sleep(7000);
@@ -2453,10 +2975,11 @@ internal class PetAppContext : ApplicationContext
                 holdAfterBall = resumeHoldClock;
             }));
 
-            Log(string.Format("YarnHotkeySummary summon1Ok={0} summon2Ok={1} relocateOk={2} outsidePassedThrough={3} catBodyIgnoredStillYarn={4} ballClickSwallowed={5} exitedToFollow={6} meowFeedbackOk={7} (swats={8}, maxBallOff={9:F1}, hold={10:F2})",
+            Log(string.Format("YarnHotkeySummary summon1Ok={0} summon2Ok={1} relocateOk={2} topEdgeExactOk={3} outsidePassedThrough={4} catBodyIgnoredStillYarn={5} ballClickSwallowed={6} exitedToFollow={7} meowFeedbackOk={8} (topErr={9:F1}, swats={10}, maxBallOff={11:F1}, hold={12:F2})",
                 hd1 == 1 && hu1 == 1 && homeErr1 < 2, hd2 == 1 && hu2 == 1, Math.Abs(hx2 - tx2) + Math.Abs(hy2 - ty2) < 2,
+                hdTop == 1 && huTop == 1 && topHomeErr < 2.0,
                 outsideStillYarn && retOutsideDown == 0, catBodyIgnoredStillYarn && retCatDown == 0 && retCatUp == 0,
-                retBallDown == 1 && retBallUp == 1, !yarnAfterBall, meowAfterBall && holdAfterBall > 0.2, swats, maxOff, holdAfterBall));
+                retBallDown == 1 && retBallUp == 1, !yarnAfterBall, meowAfterBall && holdAfterBall > 0.2, topHomeErr, swats, maxOff, holdAfterBall));
         }
         catch (Exception ex) { Log("AutoTest err " + ex.Message); }
     }
@@ -2498,6 +3021,19 @@ internal class PetAppContext : ApplicationContext
                 }
                 ActionFx.DrawProcedural(g, procClip, frame, winPx, procPhase, Environment.TickCount / 1000.0,
                     swingAngle, (float)liftHeightPx, sq, false, coat, trickAmpScale, procDir8);
+            }
+            else if (curClip == "leap" && leapLiftPx > 0.5)
+            {
+                // Airborne cat drawn shifted upward inside its canvas while soft ground shadow stays on the floor
+                float shScale = (float)Math.Max(0.48, 1.0 - leapLiftPx / (125.0 * s));
+                float cxS = winPx * 0.5f, cyS = winPx * (242f / 300f);
+                float shW1 = (float)(104.0 * s * shScale), shH1 = (float)(22.0 * s * shScale);
+                float shW2 = (float)(64.0 * s * shScale), shH2 = (float)(13.0 * s * shScale);
+                using (SolidBrush shb1 = new SolidBrush(Color.FromArgb((int)(34 * shScale), 20, 20, 28)))
+                    g.FillEllipse(shb1, cxS - shW1 * 0.5f, cyS - shH1 * 0.5f, shW1, shH1);
+                using (SolidBrush shb2 = new SolidBrush(Color.FromArgb((int)(38 * shScale), 20, 20, 28)))
+                    g.FillEllipse(shb2, cxS - shW2 * 0.5f, cyS - shH2 * 0.5f, shW2, shH2);
+                g.DrawImage(frame, 0, -(int)Math.Round(leapLiftPx), winPx, winPx);
             }
             else
             {
@@ -2588,10 +3124,10 @@ internal static class Program
             if (a == "--selftest") selfTest = 25;
             if (a.StartsWith("--selftest:")) int.TryParse(a.Substring(11), out selfTest);
             if (a.StartsWith("--secs=")) int.TryParse(a.Substring(7), out selfTest);
-            if (a == "--yarn-test") { yarnTest = true; dbg = true; selfTest = 17; }
+            if (a == "--yarn-test") { yarnTest = true; dbg = true; selfTest = 22; }
             if (a == "--settings-test") { settingsShotDir = Path.Combine(Path.GetTempPath(), "CatCursorSettingsShots"); dbg = true; selfTest = 34; }
             if (a.StartsWith("--settings-dir=")) settingsShotDir = a.Substring(15);
-            if (a == "--actions-test") { actionsTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorActionsTest"); dbg = true; selfTest = 40; }
+            if (a == "--actions-test") { actionsTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorActionsTest"); dbg = true; selfTest = 220; }
             if (a.StartsWith("--actions-dir=")) actionsTestDirArg = a.Substring(14);
             if (a == "--bio-test") { bioTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorBioTest"); dbg = true; selfTest = 26; }
             if (a.StartsWith("--bio-dir=")) bioTestDirArg = a.Substring(10);

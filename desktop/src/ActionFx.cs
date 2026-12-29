@@ -14,7 +14,12 @@ internal static class ActionFx
 
     public static bool IsNewTrick(string clip)
     {
-        return clip == "roll" || clip == "bellyRub" || clip == "tailWag" || clip == "eat";
+        // Non-loop trick clips driven by trickAmpScale & resumeHoldClock.
+        // Excludes looping "loaf" and physically trajectory-driven "leap" on purpose.
+        return clip == "roll" || clip == "bellyRub" || clip == "tailWag" || clip == "eat"
+            || clip == "scratchFront" || clip == "scratchBack" || clip == "pounce"
+            || clip == "faceWash" || clip == "spinFall" || clip == "yawnStretch"
+            || clip == "bunnyKick" || clip == "purr360";
     }
 
     // Base walk sprite path for the procedural drag (lift) pose.

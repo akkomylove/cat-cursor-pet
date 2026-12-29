@@ -81,6 +81,15 @@ internal static class BioPet
     public static string ShortStatus(string phase, string curClip, double hunger, double energy, double mood)
     {
         if (curClip == "eat") return "干饭中";
+        if (curClip == "loaf") return "面包猫";
+        if (curClip == "leap") return "飞扑中";
+        if (curClip == "scratchFront" || curClip == "scratchBack") return "挠挠头";
+        if (curClip == "faceWash") return "洗脸脸";
+        if (curClip == "pounce") return "扑击喵";
+        if (curClip == "bunnyKick") return "兔兔蹬";
+        if (curClip == "purr360") return "咕噜噜";
+        if (curClip == "spinFall") return "转晕啦";
+        if (curClip == "yawnStretch") return "伸懒腰";
         if (curClip == "sleep" || phase == "sleep") return "睡觉中";
         if (curClip == "drag") return "起飞啦";
         if (hunger < 28) return "肚子饿";
