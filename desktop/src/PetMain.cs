@@ -37,7 +37,7 @@ internal class PetAppContext : ApplicationContext
     private NotifyIcon tray;
     private ContextMenuStrip menu;
     private ToolStripMenuItem[] coatItems;
-    private ToolStripMenuItem itemVisible, itemDot, itemAuto, itemAway, itemCircle, itemYarnNow, itemSettings;
+    private ToolStripMenuItem itemVisible, itemDot, itemAuto, itemAway, itemCircle, itemYarnNow, itemSettings, itemFeedNow;
     internal bool awayEnabled = true, awayMode = false;
     internal bool circleEnabled = true;
 
@@ -76,6 +76,7 @@ internal class PetAppContext : ApplicationContext
     private readonly List<PendingYarnKick> delayedYarnKicks = new List<PendingYarnKick>();
 
     // Biorhythm & Tamagotchi electronic pet state
+    internal bool petSystemEnabled = true;
     internal bool bioEnabled = true;
     internal int bioPreset = 0, bioWakeHour = 7, bioSleepHour = 23;
     internal bool bioSimTime = false;
@@ -229,6 +230,13 @@ internal class PetAppContext : ApplicationContext
         baseDir = Path.GetDirectoryName(Application.ExecutablePath);
         framesDir = Path.Combine(baseDir, "frames");
         settingsFile = Path.Combine(baseDir, "settings.txt");
+        if (selfTestSeconds > 0)
+        {
+            string realCfg = settingsFile;
+            settingsFile = Path.Combine(Path.GetTempPath(), "CatCursorTestCfg_" + System.Diagnostics.Process.GetCurrentProcess().Id + ".txt");
+            try { if (File.Exists(realCfg)) File.Copy(realCfg, settingsFile, true); } catch { }
+            Application.ApplicationExit += delegate { try { if (File.Exists(settingsFile)) File.Delete(settingsFile); } catch { } };
+        }
         portalMuteForTest = (selfTestSeconds > 0);
         portalFx = new PortalFx(framesDir, Path.Combine(baseDir, "sounds"));
         portalFx.MuteSoundsForTest = portalMuteForTest;
@@ -408,6 +416,7 @@ internal class PetAppContext : ApplicationContext
                             case "loafStillSec": if (isD) loafStillSec = Clamp(dv, 6, 30); break;
                             case "portalEnabled": if (isB) portalEnabled = bv; break;
                             case "portalSound": if (isB) portalSoundEnabled = bv; break;
+                            case "petSystem": petSystemEnabled = (v == "1") || (isB && bv); break;
                             case "bioEnabled": if (isB) bioEnabled = bv; break;
                             case "bioPreset": if (isI && iv >= 0 && iv <= 2) bioPreset = iv; break;
                             case "bioWake": if (isI && iv >= 0 && iv <= 23) bioWakeHour = iv; break;
@@ -487,6 +496,7 @@ internal class PetAppContext : ApplicationContext
             sb.Append("leapMinDist=").Append(InvD(leapMinDist)).Append('\n');
             sb.Append("leapProb=").Append(InvD(leapProb)).Append('\n');
             sb.Append("loafStillSec=").Append(InvD(loafStillSec)).Append('\n');
+            sb.Append("petSystem=").Append(petSystemEnabled).Append('\n');
             sb.Append("bioEnabled=").Append(bioEnabled).Append('\n');
             sb.Append("bioPreset=").Append(bioPreset).Append('\n');
             sb.Append("bioWake=").Append(bioWakeHour).Append('\n');
@@ -540,6 +550,7 @@ internal class PetAppContext : ApplicationContext
         leapCooldown = 0; leapSlowWalkTimer = 0; loafCooldown = 6; loafMinHoldTimer = 0; leapFarExcursionRolled = false; leapLiftPx = 0;
         portalEnabled = true; portalSoundEnabled = true;
         if (portalFx != null) { portalFx.PortalEnabled = true; portalFx.PortalSoundEnabled = true; if (portalFx.Active) portalFx.FinishImmediately(coat, null); }
+        petSystemEnabled = true;
         bioEnabled = true; bioPreset = 0; bioWakeHour = 7; bioSleepHour = 23; bioSimTime = false; bioSimHour = 8.17; petHudEnabled = true; petUiStyle = 1;
         petHunger = 78; petEnergy = 84; petMood = 86; petXp = 0; petLastUtcTicks = DateTime.UtcNow.Ticks;
         clickPawEnabled = true; leftClickMode = 0; circleEnabled = true; yarnTempoScale = 1.0;
@@ -616,11 +627,12 @@ internal class PetAppContext : ApplicationContext
     private void BuildTray()
     {
         menu = new ContextMenuStrip();
+        menu.Opening += delegate { RefreshMenuChecks(); };
         itemSettings = new ToolStripMenuItem("打开设置面板（预览与自定义）…");
         itemSettings.Font = new Font(menu.Font, FontStyle.Bold);
         itemSettings.Click += delegate { OpenSettingsPanel(); };
         menu.Items.Add(itemSettings);
-        ToolStripMenuItem itemFeedNow = new ToolStripMenuItem("立即喂小猫一顿");
+        itemFeedNow = new ToolStripMenuItem("立即喂小猫一顿");
         itemFeedNow.Click += delegate { FeedPetPublic(); };
         menu.Items.Add(itemFeedNow);
         ToolStripMenuItem itemPatNow = new ToolStripMenuItem("摸一摸小猫的头");
@@ -697,6 +709,7 @@ internal class PetAppContext : ApplicationContext
         if (itemAway != null) itemAway.Checked = awayEnabled;
         if (itemCircle != null) itemCircle.Checked = circleEnabled;
         if (itemYarnNow != null) itemYarnNow.Checked = yarnMode;
+        if (itemFeedNow != null) itemFeedNow.Visible = petSystemEnabled;
         itemAuto.Checked = IsAutoStart();
         if (sizeItems != null)
             for (int i = 0; i < sizeItems.Length; i++) sizeItems[i].Checked = petCanvasPx == sizePixels[i];
@@ -1236,7 +1249,7 @@ internal class PetAppContext : ApplicationContext
     private void EnterYarnMode(double cx, double cy)
     {
         if (portalFx != null && portalFx.Active) return;
-        petMood = Math.Min(100, petMood + 6);
+        if (petSystemEnabled) petMood = Math.Min(100, petMood + 6);
         AddPetXp(4);
         bioSleepWakeGrace = Math.Max(bioSleepWakeGrace, 10.0);
         if (dragging || dragPending) CancelDragState();
@@ -1502,6 +1515,27 @@ internal class PetAppContext : ApplicationContext
     internal string GetEffectiveClockText() { return BioPet.FormatHour(GetEffectiveMinutesOfDay() / 60.0); }
     internal bool IsUsingSimClock() { return bioSimTime; }
     internal int GetPetLevel() { return Math.Min(99, (int)(petXp / 60.0) + 1); }
+
+    private int CountBottomBadgePixels()
+    {
+        int x0 = (int)(64 * winPx / 300.0), x1 = (int)(236 * winPx / 300.0);
+        int y0 = (int)(263 * winPx / 300.0), y1 = Math.Min(winPx - 1, (int)(282 * winPx / 300.0));
+        if (x1 <= x0 || y1 <= y0) return 0;
+        BitmapData bd = canvas.LockBits(new Rectangle(0, 0, winPx, winPx), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        int cnt = 0;
+        try
+        {
+            int stride = bd.Stride;
+            byte[] row = new byte[stride];
+            for (int y = y0; y < y1; y++)
+            {
+                Marshal.Copy(new IntPtr(bd.Scan0.ToInt64() + (long)y * stride), row, 0, stride);
+                for (int x = x0; x < x1; x++) if (row[x * 4 + 3] > 40) cnt++;
+            }
+        }
+        finally { canvas.UnlockBits(bd); }
+        return cnt;
+    }
     internal string GetBioPhase() { return bioPhase; }
 
     internal string GetBioPhaseLabelText() { return bioPhaseLabel; }
@@ -1514,6 +1548,7 @@ internal class PetAppContext : ApplicationContext
 
     private void ApplyOfflinePetDecay()
     {
+        if (!petSystemEnabled) { petLastUtcTicks = DateTime.UtcNow.Ticks; return; }
         if (petLastUtcTicks <= 0) { petLastUtcTicks = DateTime.UtcNow.Ticks; return; }
         double sec = (DateTime.UtcNow.Ticks - petLastUtcTicks) / (double)TimeSpan.TicksPerSecond;
         sec = Math.Max(0, Math.Min(8 * 3600.0, sec));
@@ -1525,6 +1560,7 @@ internal class PetAppContext : ApplicationContext
 
     internal void AddPetXp(double amount)
     {
+        if (!petSystemEnabled) return;
         int before = GetPetLevel();
         petXp = Math.Min(1000000, petXp + amount);
         int after = GetPetLevel();
@@ -1537,6 +1573,7 @@ internal class PetAppContext : ApplicationContext
 
     private void StartBioMealInternal(bool autoTriggered)
     {
+        if (!petSystemEnabled) return;
         if (yarnMode) ExitYarnMode(false);
         if (dragging) EndDrag();
         stayPutActive = false;
@@ -1553,21 +1590,44 @@ internal class PetAppContext : ApplicationContext
         SaveSettings();
     }
 
-    internal void FeedPetPublic() { pendingFeedPet = true; }
+    internal void FeedPetPublic() { if (petSystemEnabled) pendingFeedPet = true; }
     private bool pendingFeedPet = false;
+
+    internal void SetPetSystemEnabled(bool en)
+    {
+        if (petSystemEnabled == en) { SaveSettings(); RefreshMenuChecks(); return; }
+        petSystemEnabled = en;
+        petLastUtcTicks = DateTime.UtcNow.Ticks;
+        if (!petSystemEnabled)
+        {
+            pendingFeedPet = false;
+            bioEffectiveSleep = false;
+            bioHoldInPlace = false;
+            bioMealPlayTimer = 0;
+            bioForceSleepTimer = 0;
+            bioSleepWakeGrace = 0;
+            bioJustWokePending = false;
+            pendingPostMealWash = false;
+            bioSimTime = false;
+            if (curClip == "eat") { SetClip("idle"); PreloadCurrentClipFrames(); }
+        }
+        else bioInitBubbleShown = true;
+        SaveSettings();
+        RefreshMenuChecks();
+    }
 
     internal void PatPetPublic() { pendingHeadPat = true; }
 
     internal void PlayPetPublic()
     {
         bioSleepWakeGrace = 12.0;
-        petMood = Math.Min(100, petMood + 8);
+        if (petSystemEnabled) { petMood = Math.Min(100, petMood + 8); AddPetXp(4); }
         SummonYarnNowPublic();
-        AddPetXp(4);
     }
 
     internal void TriggerBioNowPublic()
     {
+        if (!petSystemEnabled) return;
         string lbl, mk, mn, nx;
         string ph = BioPet.EvaluatePhase(GetEffectiveMinutesOfDay(), bioWakeHour, bioSleepHour, out lbl, out mk, out mn, out nx);
         if (ph == "meal") { pendingFeedPet = true; return; }
@@ -1589,6 +1649,32 @@ internal class PetAppContext : ApplicationContext
 
     private void UpdateBioPet(double dt, double mx, double my)
     {
+        if (!petSystemEnabled)
+        {
+            pendingFeedPet = false;
+            bioEffectiveSleep = false;
+            bioHoldInPlace = false;
+            bioMealPlayTimer = 0;
+            bioForceSleepTimer = 0;
+            bioSleepWakeGrace = 0;
+            bioJustWokePending = false;
+            pendingPostMealWash = false;
+            bioSimTime = false;
+            bioPhase = "day";
+            bioPhaseLabel = "纯光标模式";
+            bioNextEvent = "未开启";
+            petLastUtcTicks = DateTime.UtcNow.Ticks;
+            petStatUiClock += dt;
+            if (petStatUiClock >= 0.5)
+            {
+                petStatUiClock = 0;
+                if (settingsFormRef != null && !settingsFormRef.IsDisposed && settingsFormRef.Visible)
+                    settingsFormRef.RefreshPetStatsOnly();
+            }
+            petSaveClock += dt;
+            if (petSaveClock >= 30.0) { petSaveClock = 0; SaveSettings(); }
+            return;
+        }
         string lbl, mk, mn, nx;
         bioPhase = BioPet.EvaluatePhase(GetEffectiveMinutesOfDay(), bioWakeHour, bioSleepHour, out lbl, out mk, out mn, out nx);
         bioPhaseLabel = lbl; bioNextEvent = nx;
@@ -1800,7 +1886,7 @@ internal class PetAppContext : ApplicationContext
                     SetClip("meow"); PreloadCurrentClipFrames();
                     ShowBubble("喵~ 好舒服呀", 1.8);
                 }
-                petMood = Math.Min(100, petMood + 7); AddPetXp(2);
+                if (petSystemEnabled) petMood = Math.Min(100, petMood + 7); AddPetXp(2);
                 bioSleepWakeGrace = Math.Max(bioSleepWakeGrace, 8.0);
             }
         }
@@ -2539,6 +2625,24 @@ internal class PetAppContext : ApplicationContext
                 catch (Exception exSync) { Log("PanelTest sync err " + exSync.Message); syncOk = false; }
             }));
 
+            bool petSysUiOk = false;
+            win.Invoke(new Action(delegate
+            {
+                try
+                {
+                    bool origPetSys = petSystemEnabled;
+                    SetPetSystemEnabled(false);
+                    settingsFormRef.TestSetOuterSize(defOW, defOH, false);
+                    settingsFormRef.TestSetView(6, 4, "idle");
+                    settingsFormRef.TestSetOuterSize(defOW, defOH, false);
+                    settingsFormRef.Refresh();
+                    petSysUiOk = settingsFormRef.TestPetMasterConsistent();
+                    CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png"));
+                    SetPetSystemEnabled(origPetSys);
+                    settingsFormRef.TestSetView(0, 0, "walk");
+                }
+                catch (Exception exPs) { Log("PanelTest petSys err " + exPs.Message); petSysUiOk = false; }
+            }));
             foreach (string s in auditLogs) Log("PanelAuditDetail " + s);
             win.Invoke(new Action(delegate
             {
@@ -2553,9 +2657,9 @@ internal class PetAppContext : ApplicationContext
                 bioSimTime = false;
                 if (settingsFormRef != null && !settingsFormRef.IsDisposed) { settingsFormRef.TopMost = false; settingsFormRef.Close(); }
             }));
-            bool allOk = (sumOverlap == 0 && sumTextWide == 0 && sumOob == 0 && fitOnScreenDefault && syncOk && roundTripOk && guideChaptersOk == guideSecs.Length);
-            Log(string.Format("PanelSummary overlaps={0} textWide={1} oob={2} fitOnScreen={3} guideOk={4}/{5} syncOk={6} roundTripOk={7} defaultSize={8}x{9} minSize={10}x{11} shots={12} ALL_OK={13}",
-                sumOverlap, sumTextWide, sumOob, fitOnScreenDefault, guideChaptersOk, guideSecs.Length, syncOk, roundTripOk, defOW, defOH, minOW, minOH, Directory.GetFiles(dir, "*.png").Length, allOk));
+            bool allOk = (sumOverlap == 0 && sumTextWide == 0 && sumOob == 0 && fitOnScreenDefault && syncOk && roundTripOk && guideChaptersOk == guideSecs.Length && petSysUiOk);
+            Log(string.Format("PanelSummary overlaps={0} textWide={1} oob={2} fitOnScreen={3} guideOk={4}/{5} syncOk={6} roundTripOk={7} defaultSize={8}x{9} minSize={10}x{11} shots={12} petSysOk={13} ALL_OK={14}",
+                sumOverlap, sumTextWide, sumOob, fitOnScreenDefault, guideChaptersOk, guideSecs.Length, syncOk, roundTripOk, defOW, defOH, minOW, minOH, Directory.GetFiles(dir, "*.png").Length, petSysUiOk, allOk));
             Environment.Exit(allOk ? 0 : 2);
         }
         catch (Exception ex) { Log("PanelTest err " + ex.ToString()); Environment.Exit(4); }
@@ -2809,6 +2913,8 @@ internal class PetAppContext : ApplicationContext
             {
                 bioEnabled = true; bioSimTime = true; bioSimHour = 23.5;
                 bioSleepWakeGrace = 0; bioForceSleepTimer = 12.0; bioMealPlayTimer = 0; bioHoldInPlace = false;
+                smMouseSpeed = 0;
+                Native.SetCursorPos((int)posX, (int)posY);
                 TriggerBioNowPublic();
             }));
             Thread.Sleep(1400);
@@ -2855,12 +2961,56 @@ internal class PetAppContext : ApplicationContext
                 bioSimTime = false;
                 if (origSettings != null) File.WriteAllBytes(settingsFile, origSettings);
                 LoadSettings();
-                petHudEnabled = true; petMood = 90; petHunger = 85; petEnergy = 88;
-                SaveSettings();
             }));
-            bool allOk = schedOk && feedOk && nightOk && autoMealOk && persistOk;
-            Log(string.Format("BioSummary schedOk={0} feedOk={1} nightOk={2} autoMealOk={3} persistOk={4} ALL_OK={5}",
-                schedOk, feedOk, nightOk, autoMealOk, persistOk, allOk));
+            // 6. Pet system master switch -> pure cursor mode
+            bool offPureOk = false, offStatsFrozenOk = false, offHudHiddenOk = false, offTrayOk = false, offPersistOk = false, offFeedBlockedOk = false;
+            int hudPxOn = 0, offHudPx = 0;
+            double h0 = 0, e0 = 0, m0 = 0, x0 = 0;
+            win.Invoke(new Action(delegate
+            {
+                SetPetSystemEnabled(true);
+                petHudEnabled = true; bioSimTime = false; bioEnabled = true;
+                if (yarnMode) ExitYarnMode(false);
+                randomTrickEnabled = false; sleepEnabled = false; leftDown = false;
+                resumeHoldClock = 0; pendingPaw = 0; stayPutActive = false; awayMode = false;
+                bubbleClock = 0; bioEffectiveSleep = false; bioHoldInPlace = false; bioMealPlayTimer = 0; bioForceSleepTimer = 0;
+                SetClip("idle"); PreloadCurrentClipFrames();
+            }));
+            Thread.Sleep(400);
+            win.Invoke(new Action(delegate
+            {
+                hudPxOn = CountBottomBadgePixels();
+                h0 = petHunger; e0 = petEnergy; m0 = petMood; x0 = petXp;
+                SetPetSystemEnabled(false);
+                // Provoke bio night sleep to verify it is suppressed while pet system is off
+                bioSimTime = true; bioSimHour = 23.5; bioEnabled = true;
+            }));
+            Thread.Sleep(800);
+            win.Invoke(new Action(delegate
+            {
+                petLastUtcTicks = DateTime.UtcNow.AddHours(-6).Ticks;
+                ApplyOfflinePetDecay();
+                offPureOk = !bioEffectiveSleep && !bioHoldInPlace && bioMealPlayTimer <= 0 && bioForceSleepTimer <= 0 && curClip != "eat" && curClip != "sleep";
+                offStatsFrozenOk = (petHunger == h0 && petEnergy == e0 && petMood == m0 && petXp == x0);
+                offHudPx = CountBottomBadgePixels();
+                offHudHiddenOk = (hudPxOn > 1500 && offHudPx < hudPxOn * 0.15);
+                offTrayOk = (itemFeedNow != null && !itemFeedNow.Visible);
+                FeedPetPublic();
+                offFeedBlockedOk = !pendingFeedPet;
+                canvas.Save(Path.Combine(dir, "pet_sys_off_desktop.png"), ImageFormat.Png);
+                SaveSettings();
+                string txtOff = File.ReadAllText(settingsFile);
+                petSystemEnabled = true;
+                LoadSettings();
+                offPersistOk = txtOff.Contains("petSystem=False") && !petSystemEnabled;
+                if (origSettings != null) File.WriteAllBytes(settingsFile, origSettings);
+                LoadSettings();
+                SetPetSystemEnabled(petSystemEnabled);
+                RefreshMenuChecks();
+            }));
+            bool allOk = schedOk && feedOk && nightOk && autoMealOk && persistOk && offPureOk && offStatsFrozenOk && offHudHiddenOk && offTrayOk && offPersistOk && offFeedBlockedOk;
+            Log(string.Format("BioSummary schedOk={0} feedOk={1} nightOk={2} autoMealOk={3} persistOk={4} offPureOk={5} offStatsFrozenOk={6} offHudHiddenOk={7} (hudOn={8}, hudOff={9}) offTrayOk={10} offPersistOk={11} offFeedBlockedOk={12} ALL_OK={13}",
+                schedOk, feedOk, nightOk, autoMealOk, persistOk, offPureOk, offStatsFrozenOk, offHudHiddenOk, hudPxOn, offHudPx, offTrayOk, offPersistOk, offFeedBlockedOk, allOk));
             Environment.Exit(allOk ? 0 : 2);
         }
         catch (Exception ex) { Log("BioTest err " + ex.Message); Environment.Exit(3); }
@@ -3597,7 +3747,7 @@ internal class PetAppContext : ApplicationContext
                 g.Restore(bgs);
             }
             }
-            if (petHudEnabled)
+            if (petHudEnabled && petSystemEnabled)
             {
                 float sc2 = (float)(winPx / 300.0);
                 GraphicsState hgs = g.Save();
@@ -3693,6 +3843,10 @@ internal static class Program
         }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (dragTestDirArg != null || actionsTestDirArg != null || bioTestDirArg != null || portalTestDirArg != null || panelTestDirArg != null)
+        {
+            if (selfTest <= 0) selfTest = 120;
+        }
         PetAppContext ctx = new PetAppContext(selfTest, dbg, yarnTest, settingsShotDir);
         if (dragTestDirArg != null) ctx.StartDragTestExternal(dragTestDirArg);
         if (actionsTestDirArg != null) ctx.StartActionsTestExternal(actionsTestDirArg);
