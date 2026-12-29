@@ -92,7 +92,7 @@ internal static class InstallCore
         using (RegistryKey uk = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CatCursorPet"))
         {
             uk.SetValue("DisplayName", "Cat Cursor 小猫光标", RegistryValueKind.String);
-            uk.SetValue("DisplayVersion", "1.0.0", RegistryValueKind.String);
+            uk.SetValue("DisplayVersion", "1.1.0", RegistryValueKind.String);
             uk.SetValue("Publisher", "AKKO", RegistryValueKind.String);
             uk.SetValue("InstallLocation", targetDir, RegistryValueKind.String);
             uk.SetValue("DisplayIcon", mainExe, RegistryValueKind.String);
@@ -136,7 +136,7 @@ internal class InstallerForm : Form
 
     public InstallerForm()
     {
-        Text = "Cat Cursor 小猫光标 安装程序";
+        Text = "Cat Cursor 小猫光标 v1.1.0 安装程序";
         try { this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -159,13 +159,13 @@ internal class InstallerForm : Form
         Controls.Add(pic);
 
         Label lblTitle = new Label();
-        lblTitle.Text = "Cat Cursor 小猫光标";
+        lblTitle.Text = "Cat Cursor 小猫光标 v1.1.0";
         lblTitle.Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
         lblTitle.Location = new Point(30, 238); lblTitle.AutoSize = true;
         Controls.Add(lblTitle);
 
         Label lblSub = new Label();
-        lblSub.Text = "设置面板实时预览 · 换肤调速调动作 · 毛线球玩法";
+        lblSub.Text = "原版 11 动作音效 · 毛线球目录面板 · 驻地抓头拖拽";
         lblSub.ForeColor = Color.FromArgb(95, 95, 105);
         lblSub.Location = new Point(32, 274); lblSub.AutoSize = true;
         Controls.Add(lblSub);
@@ -211,7 +211,7 @@ internal class InstallerForm : Form
         Controls.Add(chkAuto);
 
         Label lblNote = new Label();
-        lblNote.Text = "提示：默认安装在当前用户目录，无需管理员权限。运行时右键右下角托盘里的小猫图标，可换皮肤、调大小、开关打字躲避；退出或卸载都会自动恢复原装鼠标。";
+        lblNote.Text = "提示：默认安装在当前用户目录，无需管理员权限。左键托盘图标打开设置面板，右键快捷调节；退出或卸载自动恢复原鼠标。";
         lblNote.ForeColor = Color.FromArgb(110, 110, 118);
         lblNote.Location = new Point(32, 404); lblNote.Size = new Size(560, 42);
         Controls.Add(lblNote);
