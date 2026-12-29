@@ -1,4 +1,4 @@
-# 一键从源码构建 Cat Cursor 桌面小猫（无需安装 Visual Studio，使用 Windows 自带 .NET Framework 编译器）
+﻿# 一键从源码构建 Cat Cursor 桌面小猫（无需安装 Visual Studio，使用 Windows 自带 .NET Framework 编译器）
 # 用法：在 PowerShell 中运行  .\build.ps1
 
 $ErrorActionPreference = "Stop"
