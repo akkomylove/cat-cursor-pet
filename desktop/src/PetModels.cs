@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -40,9 +40,9 @@ internal static class Clips
         { "wake",    new ClipDef("wake",    16, 2.8,  false, 4, 1.4, "idle") },
         { "stretch", new ClipDef("stretch", 16, 2.8,  false, 4, 1.0, "sit") },
         { "meow",    new ClipDef("meow",    16, 1.1,  false, 4, 1.0, "idle") },
-        { "loading", new ClipDef("loading", 16, 3.2,  true,  4, 1.3, null) },
+        { "loading", new ClipDef("loading", 16, 3.2,  true,  4, 1.0, null) },
         { "drag",    new ClipDef("drag",    16, 1.4,  true,  8, 1.0, null) },
-        { "roll",    new ClipDef("roll",    20, 2.6,  false, 4, 1.0, "sit") },
+        { "roll",    new ClipDef("roll",    20, 0.64, false, 4, 1.0, "sit") },
         { "bellyRub",new ClipDef("bellyRub",20, 2.8,  false, 4, 1.0, "sit") },
         { "tailWag", new ClipDef("tailWag", 20, 2.4,  false, 4, 1.0, "sit") },
         { "eat",     new ClipDef("eat",     20, 2.8,  false, 4, 1.0, "sit") },
