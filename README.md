@@ -166,8 +166,8 @@
 
 | 分支 | 用途 |
 | --- | --- |
-| `main` | 初始稳定基线（保持不动，功能更新合入 `develop`） |
-| `develop` | 集成分支：汇总全部已完成并本地验证通过的功能 |
+| `main` | 初始稳定基线快照（按约定不直接合并或修改 `main`，分支引用保持不动） |
+| `develop` | **GitHub 默认分支**与集成分支：汇总全部已完成并本地验证通过的功能，仓库首页与 `git clone` 默认展示此分支 |
 | `feat/drag-cat` / `feat/rich-actions` / `feat/pet-biorhythm` / `feat/realistic-actions` / `feat/apple-pet-ui` | 早期功能分支：拖拽、趣味动作、生物钟、动作骨骼重做、苹果宠物 UI |
 | `feat/more-cat-actions` | 萌宠动作扩充：9 张新动作卡（10 套底层 clip，含前后爪挠头、远跳找你等）与多屏落点修正 |
 | `feat/portal-swap-easter-egg` | 传送门换肤演出 + 双猫「老吴」打架音效彩蛋 |
