@@ -912,6 +912,16 @@ internal class PetAppContext : ApplicationContext
         lruKeys.Clear();
     }
 
+    // Resolve exact sprite direction index for a clip: 4-dir clips use symmetric front/right/back/left sectors
+    // (centered on 0, pi/2, pi, -pi/2) instead of 'd8 & ~1' which snapped h in [-0.39,-1.18] all the way to pure left (6).
+    private static int ResolveDir8(string clip, double h)
+    {
+        ClipDef cd = Clips.All.ContainsKey(clip) ? Clips.All[clip] : Clips.All["idle"];
+        if (cd.NDirs == 4)
+            return (((int)Math.Round(h / (Math.PI * 0.5)) % 4) + 4) % 4 * 2;
+        return ((int)Math.Round(h / (Math.PI / 4.0)) % 8 + 8) % 8;
+    }
+
     private Bitmap[] GetClipFrames(string clip, int dir8)
     {
         ClipDef def = Clips.All[clip];
@@ -949,8 +959,7 @@ internal class PetAppContext : ApplicationContext
 
     private void PreloadCurrentClipFrames()
     {
-        int dir8 = ((int)Math.Round(heading / (Math.PI / 4.0)) % 8 + 8) % 8;
-        GetClipFrames(curClip, dir8);
+        GetClipFrames(curClip, ResolveDir8(curClip, heading));
     }
 
     private IntPtr LowLevelKeyboardCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -1114,8 +1123,7 @@ internal class PetAppContext : ApplicationContext
     private void GetFrameIndexInfo(string clip, out int ndir, out int idx, out int baseIdx)
     {
         ClipDef cur = Clips.All.ContainsKey(clip) ? Clips.All[clip] : Clips.All["idle"];
-        int d8Now = ((int)Math.Round(heading / (Math.PI / 4.0)) % 8 + 8) % 8;
-        ndir = cur.NDirs == 4 ? (d8Now & ~1) : d8Now;
+        ndir = ResolveDir8(clip, heading);
         double dur = cur.Duration > 0.01 ? cur.Duration : 1.0;
         double localT = clipClock * cur.Speed;
         double phase = cur.Loop ? ((localT % dur + dur) % dur) / dur : Math.Min(0.9999, Math.Max(0.0, localT / dur));
@@ -1572,6 +1580,49 @@ internal class PetAppContext : ApplicationContext
         }
     }
 
+    // Single source of truth for where the cat stands beside the yarn ball and which way it faces when playing.
+    // Places paws ('catGround') in front of the ball along yaw and aligns yarnHeading with the actual drawn
+    // head-center -> ball-center vector at that pose so the cat looks AT the ball instead of past it.
+    private void SolveYarnTargetPose(bool retargetHeading)
+    {
+        if (!yarnMode) return;
+        Rectangle wa = Screen.FromPoint(new Point((int)Math.Round(yarnHomeX), (int)Math.Round(yarnHomeY))).WorkingArea;
+        double bx = yarnHomeX, byBase = yarnHomeY, byVis = yarnHomeY - (20 * s) * 0.92;
+        if (retargetHeading)
+        {
+            double rawYaw = Math.Atan2(bx - posX, byVis - (posY + 30 * s));
+            if (Math.Abs(rawYaw) < 0.3 && Math.Abs(yarnHeading) > 0.3 && Math.Sign(rawYaw) != Math.Sign(yarnHeading))
+                rawYaw = Math.Sign(yarnHeading) * rawYaw;
+            if (rawYaw > 1.15) rawYaw = 1.15;
+            if (rawYaw < -1.15) rawYaw = -1.15;
+            yarnHeading = rawYaw;
+        }
+        double yaw = yarnHeading;
+        for (int iter = 0; iter < 4; iter++)
+        {
+            double footX = bx - Math.Sin(yaw) * (48 * s);
+            double footY = byBase - Math.Cos(yaw) * (34 * s);
+            double tx = footX + Math.Sin(yaw) * (42 * s);
+            double ty = footY - (86 - Math.Cos(yaw) * 26) * s;
+            tx = Math.Min(wa.Right - 80 * s, Math.Max(wa.Left + 80 * s, tx));
+            ty = Math.Min(wa.Bottom - 55 * s, Math.Max(wa.Top + 105 * s, ty));
+            double cGX = tx - Math.Sin(yaw) * (42 * s);
+            double cGY = ty + (86 - Math.Cos(yaw) * 26) * s;
+            int sitDir = ResolveDir8("sit", yaw);
+            double vcx, vcy, vrx, vry;
+            GetVisualBoxCached("sit", sitDir, 0, out vcx, out vcy, out vrx, out vry);
+            double hx = (cGX - AnchorX * s) + vcx * s;
+            double hy = (cGY - AnchorY * s) + vcy * s;
+            double nextYaw = Math.Atan2(bx - hx, byVis - hy);
+            if (nextYaw > 1.15) nextYaw = 1.15;
+            if (nextYaw < -1.15) nextYaw = -1.15;
+            yarnTargetX = tx; yarnTargetY = ty;
+            if (Math.Abs(nextYaw - yaw) < 0.005) { yaw = nextYaw; break; }
+            yaw = yaw * 0.35 + nextYaw * 0.65;
+        }
+        yarnHeading = yaw;
+    }
+
     private void EnterYarnMode(double cx, double cy)
     {
         if (portalFx != null && portalFx.Active) return;
@@ -1588,25 +1639,10 @@ internal class PetAppContext : ApplicationContext
         yarnHomeX = Math.Min(wa.Right - 36 * s, Math.Max(wa.Left + 36 * s, cx));
         yarnHomeY = Math.Min(wa.Bottom - 34 * s, Math.Max(wa.Top + 34 * s, cy));
 
-        double catGX = posX - Math.Sin(heading) * (42 * s);
-        double catGY = posY + (86 - Math.Cos(heading) * 26) * s;
-        double fdx = yarnHomeX - catGX, fdy = yarnHomeY - catGY;
-        double a = Math.Atan2(fdx, fdy);
-        // Keep cat facing the front-ish hemisphere so its face and the yarn ball in front of its paws both stay visible
-        if (a > 1.1) a = 1.1;
-        if (a < -1.1) a = -1.1;
-        yarnHeading = a;
-        yarnBallAngle = a;
-
-        // At settled state catGround = (yarnHome - forward*dist), placing ball exact paw-reach in front of cat
-        double desiredFootX = yarnHomeX - Math.Sin(a) * (50 * s);
-        double desiredFootY = yarnHomeY - Math.Cos(a) * (28 * s);
-        yarnTargetX = desiredFootX + Math.Sin(a) * (42 * s);
-        yarnTargetY = desiredFootY - (86 - Math.Cos(a) * 26) * s;
-        yarnTargetX = Math.Min(wa.Right - 80 * s, Math.Max(wa.Left + 80 * s, yarnTargetX));
-        yarnTargetY = Math.Min(wa.Bottom - 55 * s, Math.Max(wa.Top + 105 * s, yarnTargetY));
-
         yarnMode = true; yarnSettled = false;
+        yarnHeading = 0;
+        SolveYarnTargetPose(true);
+        yarnBallAngle = yarnHeading;
         yarnEnterTimer = 0; yarnPlayTimer = 0; nextYarnSwat = (0.7 + rng.NextDouble() * 0.6) * yarnTempoScale; yarnClock = 0; dbgSwatCount = 0; dbgMaxBallOff = 0;
         ballOffX = 0; ballOffY = 0; ballVx = 0; ballVy = 0; ballH = 0; ballVz = 0; ballRollRad = 0;
         prevBallFloorX = yarnHomeX; yarnKickPending = false; delayedYarnKicks.Clear(); curYarnIdx = 0; dbgYarnSaved = false;
@@ -1627,22 +1663,7 @@ internal class PetAppContext : ApplicationContext
         Rectangle wa = Screen.FromPoint(new Point((int)Math.Round(yarnHomeX), (int)Math.Round(yarnHomeY))).WorkingArea;
         yarnHomeX = Math.Min(wa.Right - 36 * s, Math.Max(wa.Left + 36 * s, yarnHomeX));
         yarnHomeY = Math.Min(wa.Bottom - 34 * s, Math.Max(wa.Top + 34 * s, yarnHomeY));
-        if (retargetHeading)
-        {
-            double h0 = Math.Atan2(yarnHomeX - posX, yarnHomeY - posY);
-            if (h0 > 1.1) h0 = 1.1; if (h0 < -1.1) h0 = -1.1;
-            yarnHeading = h0;
-        }
-        double catGX = posX - Math.Sin(yarnHeading) * (42 * s);
-        double catGY = posY + (86 - Math.Cos(yarnHeading) * 26) * s;
-        double a = Math.Atan2(yarnHomeX - catGX, yarnHomeY - catGY);
-        if (a > 1.1) a = 1.1; if (a < -1.1) a = -1.1;
-        double desiredFootX = yarnHomeX - Math.Sin(a) * (50 * s);
-        double desiredFootY = yarnHomeY - Math.Cos(a) * (28 * s);
-        double tx = desiredFootX + Math.Sin(a) * (42 * s);
-        double ty = desiredFootY - (86 - Math.Cos(a) * 26) * s;
-        yarnTargetX = Math.Min(wa.Right - 80 * s, Math.Max(wa.Left + 80 * s, tx));
-        yarnTargetY = Math.Min(wa.Bottom - 55 * s, Math.Max(wa.Top + 105 * s, ty));
+        SolveYarnTargetPose(retargetHeading);
     }
 
     private void ExitYarnMode(bool happyMeow)
@@ -2515,7 +2536,7 @@ internal class PetAppContext : ApplicationContext
             targetX = posX; targetY = posY;
             deadZone = 0; maxSpd = 0; gain = 0; tauAcc = 0.05;
         }
-        else if ((headHoverActive || dragPending) && !dragging)
+        else if ((dragPending || (headHoverActive && (!yarnMode || yarnSettled))) && !dragging)
         {
             targetX = posX; targetY = posY;
             deadZone = 0; maxSpd = 0; gain = 0; tauAcc = 0.04;
@@ -2547,10 +2568,12 @@ internal class PetAppContext : ApplicationContext
             double ytdx = yarnTargetX - posX, ytdy = yarnTargetY - posY;
             double distYarnT = Math.Sqrt(ytdx * ytdx + ytdy * ytdy);
             // Settle only when actually next to the ball (3.2s timer previously parked cat far away across screens)
-            if (!yarnSettled && distYarnT < 20 * s) yarnSettled = true;
+            bool activeDragBall = yarnBallHeld && yarnDragMoved;
+            if (!activeDragBall && !yarnSettled && distYarnT < 18 * s) yarnSettled = true;
+            if (activeDragBall && yarnSettled && (Math.Sqrt(velX * velX + velY * velY) > 26 * s || Math.Abs(yarnDragVelX) + Math.Abs(yarnDragVelY) > 150)) yarnSettled = false;
             if (!yarnSettled && yarnBallHeld && yarnDragMoved) RecomputeYarnTargetFromHome(false);
-            targetX = yarnSettled ? posX : yarnTargetX;
-            targetY = yarnSettled ? posY : yarnTargetY;
+            targetX = yarnTargetX;
+            targetY = yarnTargetY;
             deadZone = yarnSettled ? 2 * s : 8 * s;
             if (yarnSettled || distYarnT <= 240 * s) { maxSpd = 380 * s; gain = yarnSettled ? 8.0 : 3.4; tauAcc = 0.14; }
             else
@@ -2627,13 +2650,17 @@ internal class PetAppContext : ApplicationContext
         }
         else if (yarnMode)
         {
-            if (!IsPaw(curClip) && !yarnSettled && speed > 32 * s)
+            if (!yarnSettled)
             {
-                double targetH = Math.Atan2(vx, vy);
-                heading = WrapAngle(heading + WrapAngle(targetH - heading) * (1.0 - Math.Exp(-dt / 0.2)));
+                double dxGoal = yarnTargetX - posX, dyGoal = yarnTargetY - posY;
+                double targetH = (speed > 45 * s) ? Math.Atan2(vx, vy) : Math.Atan2(dxGoal, dyGoal);
+                if (Math.Abs(dxGoal) + Math.Abs(dyGoal) > 4 || speed > 45 * s)
+                    heading = WrapAngle(heading + WrapAngle(targetH - heading) * (1.0 - Math.Exp(-dt / 0.13)));
             }
-            if (yarnSettled && !IsPaw(curClip))
-                heading = WrapAngle(heading + WrapAngle(yarnHeading - heading) * (1.0 - Math.Exp(-dt / 0.22)));
+            else if (!IsPaw(curClip))
+            {
+                heading = WrapAngle(heading + WrapAngle(yarnHeading - heading) * (1.0 - Math.Exp(-dt / 0.13)));
+            }
         }
         else if (loadHoldClock > 0)
         {
@@ -2650,6 +2677,11 @@ internal class PetAppContext : ApplicationContext
         }
         int dir8 = ((int)Math.Round(heading / (Math.PI / 4.0)) % 8 + 8) % 8;
 
+        if (yarnMode && !yarnSettled && !dragging && !dragPending
+            && curClip != "walk" && curClip != "run" && curClip != "leap")
+        {
+            SetClip("walk"); PreloadCurrentClipFrames();
+        }
         ClipDef def = Clips.All[curClip];
         bool oneShot = !def.Loop;
 
@@ -2777,9 +2809,8 @@ internal class PetAppContext : ApplicationContext
             bool holdForGrab = headHoverActive || dragPending;
             if (!yarnSettled)
             {
-                if (headHoverActive || dragPending)
+                if (dragPending)
                 {
-                    // Cursor is on the cat's head while it was approaching the ball: stand calmly instead of moonwalking away
                     if (curClip != "idle") { SetClip("idle"); PreloadCurrentClipFrames(); }
                 }
                 else if (curClip != "walk") { SetClip("walk"); PreloadCurrentClipFrames(); }
@@ -3016,24 +3047,21 @@ internal class PetAppContext : ApplicationContext
                     ballOffX *= Math.Max(0.0, 1.0 - dt * 10.0);
                     ballOffY *= Math.Max(0.0, 1.0 - dt * 10.0);
                     ballH = Math.Max(0, ballH * Math.Max(0.0, 1.0 - dt * 8.0));
-                    double bdxHome = yarnHomeX - (posX - Math.Sin(heading) * 42 * s);
-                    double bdyHome = yarnHomeY - (posY + (86 - Math.Cos(heading) * 26) * s);
-                    double ballFromPaws = Math.Sqrt(bdxHome * bdxHome + bdyHome * bdyHome);
-                    if (ballFromPaws > 150 * s)
+                    double bdxB = YarnBallScreenX() - (posX - Math.Sin(heading) * 42 * s);
+                    double bdyB = YarnBallScreenY() - (posY + (86 - Math.Cos(heading) * 26) * s);
+                    double ballFromPaws = Math.Sqrt(bdxB * bdxB + bdyB * bdyB);
+                    double ballDragSpd = Math.Sqrt(yarnDragVelX * yarnDragVelX + yarnDragVelY * yarnDragVelY);
+                    double catSpdNow = Math.Sqrt(velX * velX + velY * velY);
+                    if (ballFromPaws > 85 * s || ballDragSpd > 120 * s)
                     {
-                        // Ball carried far away: run after it instead of staying pinned where we stood
+                        // Ball moving or carried away: chase immediately (never glide in sit/stretch toward a moving ball)
                         yarnSettled = false; yarnEnterTimer = 0;
                         RecomputeYarnTargetFromHome(true);
                     }
                     else
                     {
-                        yarnTargetX = posX; yarnTargetY = posY; yarnSettled = true;
-                    }
-                    // Cat turns to follow moving yarn
-                    if (Math.Abs(yarnDragVelX) + Math.Abs(yarnDragVelY) > 40)
-                    {
-                        double thY = Math.Atan2((yarnHomeY + 20) - posY, (yarnHomeX) - posX);
-                        heading = WrapAngle(heading + WrapAngle(thY - heading) * (1.0 - Math.Exp(-dt / 0.12)));
+                        RecomputeYarnTargetFromHome(false);
+                        if (catSpdNow < 28 * s && ballFromPaws < 68 * s) yarnSettled = true;
                     }
                     if (yarnSettled && ballFromPaws < 110 * s && !IsPaw(curClip) && curClip != "pounce" && curClip != "stretch" && curClip != "meow")
                     {
@@ -3065,7 +3093,6 @@ internal class PetAppContext : ApplicationContext
             RecordShakeSample(mp.X / cssS, mp.Y / cssS, nowSecAbs);
         }
 
-        int dir8Now = ((int)Math.Round(heading / (Math.PI / 4.0)) % 8 + 8) % 8;
         double catGroundX = posX - Math.Sin(heading) * (42 * s);
         double catGroundY = posY + (86 - Math.Cos(heading) * 26) * s;
         lastCatGroundX = catGroundX; lastCatGroundY = catGroundY;
@@ -3089,7 +3116,7 @@ internal class PetAppContext : ApplicationContext
         if (catVisible)
         {
             ClipDef cur = Clips.All[curClip];
-            int ndir = cur.NDirs == 4 ? (dir8Now & ~1) : dir8Now;
+            int ndir = ResolveDir8(curClip, heading);
             Bitmap[] frames = GetClipFrames(curClip, ndir);
             double localT = clipClock * cur.Speed;
             double phase;
@@ -3128,7 +3155,7 @@ internal class PetAppContext : ApplicationContext
 
     private bool ComputeHeadHover(double mx, double my)
     {
-        if (!catVisible || !yarnMode || !dragEnabled || dragging || dragPending || moveDemoClock > 0 || (portalFx != null && portalFx.Active)) return false;
+        if (!catVisible || !yarnMode || !dragEnabled || dragging || dragPending || yarnBallHeld || moveDemoClock > 0 || (portalFx != null && portalFx.Active)) return false;
         return HitCatHead(mx, my);
     }
 
@@ -3141,14 +3168,7 @@ internal class PetAppContext : ApplicationContext
         if (hop > ballVz) ballVz = hop;
         // Cat walks/runs over to wherever the yarn ball was dropped, then settles and plays with it
         yarnEnterTimer = 0;
-        double txYarn = yarnHomeX - posX, tyYarn = yarnHomeY - posY;
-        if (Math.Sqrt(txYarn * txYarn + tyYarn * tyYarn) > 10)
-        {
-            double yh = Math.Atan2(txYarn, tyYarn);
-            if (yh > 1.1) yh = 1.1; if (yh < -1.1) yh = -1.1;
-            yarnHeading = yh;
-        }
-        RecomputeYarnTargetFromHome(false);
+        RecomputeYarnTargetFromHome(true);
         double rtdx = yarnTargetX - posX, rtdy = yarnTargetY - posY;
         yarnSettled = (rtdx * rtdx + rtdy * rtdy) < (22 * s) * (22 * s);
     }
@@ -4688,20 +4708,23 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
         double pd = Math.Sqrt((bx - pawsX) * (bx - pawsX) + (by - pawsY) * (by - pawsY));
         double td = Math.Sqrt((yarnTargetX - posX) * (yarnTargetX - posX) + (yarnTargetY - posY) * (yarnTargetY - posY));
         System.Globalization.CultureInfo ic = System.Globalization.CultureInfo.InvariantCulture;
-        return string.Format(ic, "{0:F2}|{1:F2}|{2}|{3}|{4}|{5}|{6:F2}|{7:F2}|{8:F2}|{9:F2}|{10:F2}|{11:F2}|{12}|{13}|{14}|{15}|{16}|{17}|{18}|{19:F2}|{20:F2}|{21}",
+        return string.Format(ic, "{0:F2}|{1:F2}|{2}|{3}|{4}|{5}|{6:F2}|{7:F2}|{8:F2}|{9:F2}|{10:F2}|{11:F2}|{12}|{13}|{14}|{15}|{16}|{17}|{18}|{19:F2}|{20:F2}|{21:F3}|{22:F3}|{23:F1}|{24:F1}|{25:F2}|{26:F2}|{27:F2}|{28:F2}|{29:F0}|{30}",
             posX, posY,
             yarnMode ? 1 : 0, yarnSettled ? 1 : 0, dragging ? 1 : 0, dragPending ? 1 : 0,
             dhx, dhy, bx, by, yarnHomeX, yarnHomeY,
             yarnBallHeld ? 1 : 0, yarnDragMoved ? 1 : 0, swallowedLeftHeld ? 1 : 0, swallowDragLeftUp ? 1 : 0,
-            hookDownSeen, hookUpSeen, headHoverActive ? 1 : 0, pd, td, curClip);
+            hookDownSeen, hookUpSeen, headHoverActive ? 1 : 0, pd, td,
+            heading, yarnHeading, velX, velY, YarnBallScreenX(), YarnBallScreenY(), yarnTargetX, yarnTargetY, (double)ResolveDir8(curClip, heading),
+            curClip);
     }
 
     private double[] UiState()
     {
         string raw = (string)UiCall(delegate { return RealStateRaw(); });
         string[] parts = raw.Split('|');
-        double[] d = new double[21];
-        for (int i = 0; i < 21; i++) d[i] = double.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
+        int nNum = parts.Length - 1;
+        double[] d = new double[nNum];
+        for (int i = 0; i < nNum; i++) d[i] = double.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
         return d;
     }
 
@@ -4777,12 +4800,13 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
                 if (st[2] > 0.5 && st[3] > 0.5) break;
                 Thread.Sleep(100);
             }
+            Thread.Sleep(900); // let sit settle & heading converge to yarnHeading before steady-state check
             st = UiState();
             check("S1_CtrlShiftRealClickPlacedOnSecondary", enteredYarn && st[10] >= wa2.Left && st[10] < wa2.Right && Math.Abs(st[10] - tx1) < 45);
             check("S1_HookReceivedOsClicks", st[16] > hd0);
             check("S1_CatReachedBallAcrossMonitors", st[3] > 0.5 && st[0] >= wa2.Left - 30 && st[19] < 75 && st[20] < 28);
-            lines.Add(string.Format("S1_Detail cat=({0:F0},{1:F0}) ball=({2:F0},{3:F0}) pawBallDist={4:F1} targetDist={5:F1}",
-                st[0], st[1], st[8], st[9], st[19], st[20]));
+            lines.Add(string.Format("S1_Detail cat=({0:F0},{1:F0}) ballVis=({2:F0},{3:F0}) pawBallDist={4:F1} targetDist={5:F1} clip={6} h={7:F3} yh={8:F3} sdir={9:F0}",
+                st[0], st[1], st[25], st[26], st[19], st[20], UiClip(), st[21], st[22], st[29]));
             CaptureScreenCrop((int)((st[0] + st[8]) / 2), (int)((st[1] + st[9]) / 2), 760, 560, Path.Combine(dir, "real_1_secondary_yarn_settled.png"));
 
             // Step 2: Real left-button press on cat's head on monitor 2, drag across monitor seam onto monitor 1
@@ -4885,7 +4909,7 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
             st = UiState();
             check("S3_PreBallPlacedPrimaryAndSettled", st[2] > 0.5 && st[3] > 0.5);
             double catBeforeBallDragX = st[0];
-            int bx = (int)Math.Round(st[8]), by = (int)Math.Round(st[9]);
+            int bx = (int)Math.Round(st[25]), by = (int)Math.Round(st[26]);
             Native.POINT cp3; Native.GetCursorPos(out cp3);
             RealOsMoveSmooth(cp3.X, cp3.Y, bx, by, 18, 10);
             Thread.Sleep(60);
@@ -4925,16 +4949,17 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
                 Thread.Sleep(120); st = UiState();
                 if (st[2] > 0.5 && st[3] > 0.5) { settledAfterDrop = true; break; }
             }
+            Thread.Sleep(900);
             st = UiState();
             check("S3_BallHeldEntireCrossScreenDrag", heldAllDrag);
             check("S3_CatFollowedDraggedBall", catLeftHomeWhileDrag || catChasedDuringDrag);
             check("S3_BallLandedOnSecondaryAndCatArrived", st[2] > 0.5 && settledAfterDrop && st[10] >= wa2.Left && st[0] >= wa2.Left - 30 && st[19] < 75);
-            lines.Add(string.Format("S3_Detail cat=({0:F0},{1:F0}) ballHome=({2:F0},{3:F0}) pawBallDist={4:F1} targetDist={5:F1} catChasedDuringDrag={6}",
-                st[0], st[1], st[10], st[11], st[19], st[20], catChasedDuringDrag));
+            lines.Add(string.Format("S3_Detail cat=({0:F0},{1:F0}) ballVis=({2:F0},{3:F0}) pawBallDist={4:F1} targetDist={5:F1} catChasedDuringDrag={6} clip={7} h={8:F3} yh={9:F3} sdir={10:F0}",
+                st[0], st[1], st[25], st[26], st[19], st[20], catChasedDuringDrag, UiClip(), st[21], st[22], st[29]));
             CaptureScreenCrop((int)((st[0] + st[8]) / 2), (int)((st[1] + st[9]) / 2), 760, 560, Path.Combine(dir, "real_3_ball_chase_secondary_settled.png"));
 
             // Step 4: Clean click on yarn ball itself still exits yarn mode (original recall behavior preserved)
-            bx = (int)Math.Round(st[8]); by = (int)Math.Round(st[9]);
+            bx = (int)Math.Round(st[25]); by = (int)Math.Round(st[26]);
             Native.POINT cp4; Native.GetCursorPos(out cp4);
             RealOsMoveSmooth(cp4.X, cp4.Y, bx, by, 14, 10);
             Thread.Sleep(60);
@@ -4977,6 +5002,321 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
             Environment.Exit(allOk ? 0 : 3);
         }
     }
+
+    internal void StartChaseVisualTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { RunChaseVisualTest(dir); }); }
+
+    private void SaveChaseTile(List<string> lines, string phase, double tSec, List<Bitmap> imgs, List<string> caps)
+    {
+        double[] st = UiState();
+        string clip = UiClip();
+        double h = st[21], yh = st[22], vx = st[23], vy = st[24];
+        int spriteDir = (int)st[29];
+        double ballVisX = st[25], ballVisY = st[26];
+
+        int w = 300, hpx = 300;
+        int cx = (int)Math.Round(st[0]), cy = (int)Math.Round(st[1] + 12);
+        Rectangle srcRect = new Rectangle(cx - w / 2, cy - hpx / 2, w, hpx);
+        Bitmap bmp = new Bitmap(w, hpx + 44, PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.FromArgb(238, 238, 238));
+            using (Bitmap shot = new Bitmap(w, hpx))
+            {
+                using (Graphics sg = Graphics.FromImage(shot)) sg.CopyFromScreen(srcRect.X, srcRect.Y, 0, 0, new Size(w, hpx), CopyPixelOperation.SourceCopy);
+                g.DrawImage(shot, 0, 44, w, hpx);
+            }
+            // Red arrow = direction to yarn ball from cat body center (drawn from r=64 to r=112 so it never covers cat's face)
+            double ox = st[0] - srcRect.X, oy = (st[1] + 12) - srcRect.Y;
+            double bx = (ballVisX - srcRect.X) - ox, by = (ballVisY - srcRect.Y) - oy;
+            double bl = Math.Sqrt(bx * bx + by * by);
+            if (bl > 1)
+            {
+                double ux = bx / bl, uy = by / bl;
+                double rStart = Math.Min(64, bl * 0.35);
+                using (Pen rp = new Pen(Color.FromArgb(215, 225, 30, 30), 2.8f))
+                {
+                    double sxA = ox + ux * rStart, syA = oy + uy * rStart;
+                    double ex = ox + ux * 112, ey = oy + uy * 112;
+                    g.DrawLine(rp, (float)sxA, (float)syA, (float)ex, (float)ey);
+                    double px = -uy, py = ux;
+                    PointF tip = new PointF((float)ex, (float)ey);
+                    PointF l1 = new PointF((float)(ex - ux * 12 + px * 6), (float)(ey - uy * 12 + py * 6));
+                    PointF l2 = new PointF((float)(ex - ux * 12 - px * 6), (float)(ey - uy * 12 - py * 6));
+                    using (SolidBrush rb = new SolidBrush(Color.FromArgb(225, 225, 30, 30))) g.FillPolygon(rb, new PointF[] { tip, l1, l2 });
+                }
+            }
+            // Blue arrow = cat velocity direction (drawn from r=64 to r=104 at top-left offset angle slightly up)
+            double vl = Math.Sqrt(vx * vx + vy * vy);
+            if (vl > 25)
+            {
+                double ux = vx / vl, uy = vy / vl;
+                using (Pen bp = new Pen(Color.FromArgb(210, 20, 100, 235), 2.6f))
+                    g.DrawLine(bp, (float)(ox + ux * 62), (float)(oy + uy * 62), (float)(ox + ux * 104), (float)(oy + uy * 104));
+            }
+            using (SolidBrush tb = new SolidBrush(Color.Black))
+            using (Font f1 = new Font("Segoe UI", 9.5f, FontStyle.Bold))
+            using (Font f2 = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+            {
+                g.FillRectangle(Brushes.White, 0, 0, w, 43);
+                g.DrawString(string.Format("{0} t={1:F2}s {2}", phase, tSec, clip), f1, tb, 5, 3);
+                g.DrawString(string.Format("sdir={0} h={1:+0.00;-0.00} yh={2:+0.00;-0.00} S={3} H={4}", spriteDir, h, yh, st[3] > 0.5 ? 1 : 0, st[12] > 0.5 ? 1 : 0), f2, tb, 5, 23);
+            }
+        }
+        imgs.Add(bmp);
+        lines.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "{0} t={1:F2} clip={2} sdir={3} h={4:F3} yh={5:F3} S={6} H={7} pos=({8:F0},{9:F0}) head=({10:F0},{11:F0}) ballVis=({12:F0},{13:F0}) tgt=({14:F0},{15:F0}) v=({16:F0},{17:F0})",
+            phase, tSec, clip, spriteDir, h, yh, st[3] > 0.5 ? 1 : 0, st[12] > 0.5 ? 1 : 0, st[0], st[1], st[6], st[7], ballVisX, ballVisY, st[27], st[28], vx, vy));
+    }
+
+    private static void SaveChaseSheet(string path, List<Bitmap> imgs)
+    {
+        int tw = 300, th = 344, cols = 4, rows = 4;
+        using (Bitmap sheet = new Bitmap(tw * cols, th * rows))
+        using (Graphics g = Graphics.FromImage(sheet))
+        {
+            g.Clear(Color.White);
+            for (int i = 0; i < imgs.Count && i < 16; i++)
+            {
+                int x = (i % cols) * tw, y = (i / cols) * th;
+                g.DrawImage(imgs[i], x, y, tw, th);
+                using (Pen p = new Pen(Color.LightGray, 1f)) g.DrawRectangle(p, x, y, tw - 1, th - 1);
+            }
+            sheet.Save(path, ImageFormat.Png);
+        }
+        foreach (Bitmap b in imgs) b.Dispose();
+        imgs.Clear();
+    }
+
+    private void RunChaseVisualTest(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        List<string> lines = new List<string>();
+        Native.POINT origCursor; Native.GetCursorPos(out origCursor);
+        try
+        {
+            Thread.Sleep(600);
+            UiCall(delegate
+            {
+                soundEnabled = false; randomTrickEnabled = false; trickLeapEnabled = false;
+                sleepEnabled = false; bioEnabled = false; bioForceSleepTimer = 0; bioEffectiveSleep = false;
+                bioHoldInPlace = false; bioMealPlayTimer = 0; origRestClock = 0; loadHoldClock = 0;
+                stayPutActive = false; awayMode = false; resumeHoldClock = 0; loafCooldown = 60;
+                dragEnabled = true; circleEnabled = true; maxSpeedBase = 1100;
+                if (yarnMode) ExitYarnMode(false);
+                posX = 960; posY = 470; velX = 0; velY = 0; heading = 0; SetClip("idle"); clipClock = 0;
+                return null;
+            });
+            Thread.Sleep(200);
+
+            // Place initial yarn ball on the left at (560, 500) via real Ctrl+Shift+click
+            Native.POINT cp; Native.GetCursorPos(out cp);
+            RealOsMoveSmooth(cp.X, cp.Y, 560, 500, 25, 10);
+            RealOsKey(0x11, true); RealOsKey(0x10, true); Thread.Sleep(60);
+            RealOsMouseFlag(0x0002); Thread.Sleep(35); RealOsMouseFlag(0x0004); Thread.Sleep(40);
+            RealOsKey(0x10, false); RealOsKey(0x11, false);
+            DateTime t0 = DateTime.Now;
+            while ((DateTime.Now - t0).TotalSeconds < 8.0)
+            {
+                double[] s0 = UiState();
+                if (s0[2] > 0.5 && s0[3] > 0.5) break;
+                Thread.Sleep(80);
+            }
+            Thread.Sleep(300);
+            List<Bitmap> imgs = new List<Bitmap>();
+            SaveChaseTile(lines, "baseline", 0, imgs, lines);
+            SaveChaseTile(lines, "baseline", 0.2, imgs, lines);
+            // pad sheet 1 slots with two idle snapshots? Save first 2 as standalone mini-sheet of 2
+            using (Bitmap single = new Bitmap(600, 344))
+            using (Graphics g = Graphics.FromImage(single))
+            {
+                g.Clear(Color.White);
+                g.DrawImage(imgs[0], 0, 0); g.DrawImage(imgs[1], 300, 0);
+                single.Save(Path.Combine(dir, "chase_0_baseline_settled_left.png"), ImageFormat.Png);
+            }
+            foreach (Bitmap b2 in imgs) b2.Dispose();
+            imgs.Clear();
+
+            // Helper to grab yarn ball at its current screen pos
+            Func<bool> grabBall = delegate
+            {
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    double[] s0 = UiState();
+                    if (s0[12] > 0.5) return true;
+                    // Track live ball position until cursor is close (<9px) to current visual center
+                    Native.POINT cc; Native.GetCursorPos(out cc);
+                    for (int k = 0; k < 30; k++)
+                    {
+                        double[] sk = UiState();
+                        if (sk[12] > 0.5) return true;
+                        double txB = sk[25], tyB = sk[26];
+                        double ddx = txB - cc.X, ddy = tyB - cc.Y;
+                        double dd = Math.Sqrt(ddx * ddx + ddy * ddy);
+                        if (dd <= 8.0) break;
+                        int stepX = cc.X + (int)Math.Round(ddx * 0.45);
+                        int stepY = cc.Y + (int)Math.Round(ddy * 0.45);
+                        Native.SetCursorPos(stepX, stepY);
+                        cc.X = stepX; cc.Y = stepY;
+                        Thread.Sleep(18);
+                    }
+                    double[] sp = UiState();
+                    RealOsMouseFlag(0x0002);
+                    for (int w = 0; w < 6; w++)
+                    {
+                        Thread.Sleep(18);
+                        double[] sc = UiState();
+                        if (sc[12] > 0.5) return true;
+                    }
+                    // Failed to grab (ball rolled away in ~0.25s): release and retry
+                    RealOsMouseFlag(0x0004);
+                    Thread.Sleep(70);
+                }
+                double[] sf = UiState();
+                lines.Add("grabFail last ballVis=(" + sf[25].ToString("F0") + "," + sf[26].ToString("F0") + ") curClip=" + UiClip());
+                return sf[12] > 0.5;
+            };
+
+            // Scene 1: drag ball RIGHT from x~560 to x~1380 over 2.4s (16 samples)
+            bool g1 = grabBall();
+            double sxBall1 = UiState()[25], syBall1 = UiState()[26];
+            lines.Add("Scene1_grabBallOk=" + g1 + " start=(" + sxBall1.ToString("F0") + "," + syBall1.ToString("F0") + ")");
+            DateTime s1t = DateTime.Now;
+            int nextSample = 0;
+            while (nextSample < 16)
+            {
+                double u = (DateTime.Now - s1t).TotalSeconds / 2.4;
+                if (u > 1.0) u = 1.0;
+                RealOsMoveTo((int)Math.Round(sxBall1 + (1380 - sxBall1) * u), (int)Math.Round(syBall1 + (500 - syBall1) * u));
+                if ((DateTime.Now - s1t).TotalSeconds >= nextSample * 0.15)
+                {
+                    SaveChaseTile(lines, "D_RIGHT", (DateTime.Now - s1t).TotalSeconds, imgs, lines);
+                    nextSample++;
+                }
+                Thread.Sleep(15);
+            }
+            // Finish move & release
+            RealOsMoveTo(1380, 500);
+            RealOsMouseFlag(0x0004);
+            SaveChaseSheet(Path.Combine(dir, "chase_1_drag_right.png"), imgs);
+
+            // Scene 1b: after release on right, sample 16 frames over 3.2s
+            DateTime r1t = DateTime.Now;
+            for (int k = 0; k < 16; k++)
+            {
+                SaveChaseTile(lines, "R_REL_R", (DateTime.Now - r1t).TotalSeconds, imgs, lines);
+                Thread.Sleep(200);
+            }
+            SaveChaseSheet(Path.Combine(dir, "chase_2_release_right_settle.png"), imgs);
+
+            // Scene 2: drag ball LEFT from current (~1380) to 560 over 2.4s
+            bool g2 = grabBall();
+            lines.Add("Scene2_grabBallOk=" + g2);
+            double sxBall = UiState()[25], syBall0 = UiState()[26];
+            DateTime s2t = DateTime.Now;
+            int nextS2 = 0;
+            while (nextS2 < 16)
+            {
+                double u = (DateTime.Now - s2t).TotalSeconds / 2.4;
+                if (u > 1.0) u = 1.0;
+                int targetX = (int)Math.Round(sxBall + (560 - sxBall) * u);
+                int targetY = (int)Math.Round(syBall0 + (500 - syBall0) * u);
+                RealOsMoveTo(targetX, targetY);
+                if ((DateTime.Now - s2t).TotalSeconds >= nextS2 * 0.15)
+                {
+                    SaveChaseTile(lines, "D_LEFT", (DateTime.Now - s2t).TotalSeconds, imgs, lines);
+                    nextS2++;
+                }
+                Thread.Sleep(15);
+            }
+            RealOsMoveTo(560, 500);
+            RealOsMouseFlag(0x0004);
+            SaveChaseSheet(Path.Combine(dir, "chase_3_drag_left.png"), imgs);
+
+            // Scene 2b: after release on left, 16 frames over 3.2s
+            DateTime r2t = DateTime.Now;
+            for (int k = 0; k < 16; k++)
+            {
+                SaveChaseTile(lines, "R_REL_L", (DateTime.Now - r2t).TotalSeconds, imgs, lines);
+                Thread.Sleep(200);
+            }
+            SaveChaseSheet(Path.Combine(dir, "chase_4_release_left_settle.png"), imgs);
+
+            // Scene 3: vertical drag - grab ball then drag UP to y=240 (16 samples), release, settle, then drag DOWN to y=680
+            bool g3 = grabBall();
+            lines.Add("Scene3_grabBallOk=" + g3);
+            double sxBall3 = UiState()[25], syStart = UiState()[26];
+            DateTime s3t = DateTime.Now; int nextS3 = 0;
+            while (nextS3 < 10)
+            {
+                double u = Math.Min(1.0, (DateTime.Now - s3t).TotalSeconds / 1.4);
+                RealOsMoveTo((int)Math.Round(sxBall3 + (560 - sxBall3) * u), (int)Math.Round(syStart + (250 - syStart) * u));
+                if ((DateTime.Now - s3t).TotalSeconds >= nextS3 * 0.13)
+                { SaveChaseTile(lines, "D_UP", (DateTime.Now - s3t).TotalSeconds, imgs, lines); nextS3++; }
+                Thread.Sleep(15);
+            }
+            RealOsMoveTo(560, 250); RealOsMouseFlag(0x0004);
+            DateTime r3t = DateTime.Now; int r3c = 0;
+            while (r3c < 6)
+            {
+                if ((DateTime.Now - r3t).TotalSeconds >= r3c * 0.35)
+                { SaveChaseTile(lines, "REL_UP", (DateTime.Now - r3t).TotalSeconds, imgs, lines); r3c++; }
+                Thread.Sleep(20);
+            }
+            Thread.Sleep(1800);
+            SaveChaseSheet(Path.Combine(dir, "chase_5_vertical_drag.png"), imgs);
+
+            bool g4 = grabBall();
+            lines.Add("Scene4_grabBallOk=" + g4);
+            double syB = UiState()[26];
+            DateTime s4t = DateTime.Now; int s4c = 0;
+            while (s4c < 12)
+            {
+                double u = Math.Min(1.0, (DateTime.Now - s4t).TotalSeconds / 1.8);
+                RealOsMoveTo(560, (int)Math.Round(syB + (720 - syB) * u));
+                if ((DateTime.Now - s4t).TotalSeconds >= s4c * 0.15)
+                { SaveChaseTile(lines, "D_DOWN", (DateTime.Now - s4t).TotalSeconds, imgs, lines); s4c++; }
+                Thread.Sleep(15);
+            }
+            RealOsMoveTo(560, 720); RealOsMouseFlag(0x0004);
+            DateTime r4t = DateTime.Now; int r4c = 0;
+            while (r4c < 4)
+            {
+                if ((DateTime.Now - r4t).TotalSeconds >= r4c * 0.6)
+                { SaveChaseTile(lines, "REL_DOWN", (DateTime.Now - r4t).TotalSeconds, imgs, lines); r4c++; }
+                Thread.Sleep(20);
+            }
+            SaveChaseSheet(Path.Combine(dir, "chase_6_drag_down.png"), imgs);
+
+            File.WriteAllLines(Path.Combine(dir, "chase_log.txt"), lines.ToArray(), System.Text.Encoding.UTF8);
+        }
+        catch (Exception ex)
+        {
+            lines.Add("EXCEPTION=" + ex.ToString());
+            File.WriteAllLines(Path.Combine(dir, "chase_log.txt"), lines.ToArray(), System.Text.Encoding.UTF8);
+        }
+        finally
+        {
+            try { RealOsMouseFlag(0x0004); RealOsKey(0x10, false); RealOsKey(0x11, false); } catch { }
+            try
+            {
+                UiCall(delegate
+                {
+                    try { if (dragging || dragPending) CancelDragState(); } catch { }
+                    try { if (yarnMode) ExitYarnMode(false); } catch { }
+                    try { RestoreCursorModeNow(); } catch { }
+                    try { if (cursors != null && cursors.DotApplied) cursors.RestoreOriginal(); } catch { }
+                    return null;
+                });
+            }
+            catch { }
+            try { Native.SetCursorPos(origCursor.X, origCursor.Y); } catch { }
+            File.WriteAllLines(Path.Combine(dir, "chase_log.txt"), lines.ToArray(), System.Text.Encoding.UTF8);
+            Thread.Sleep(300);
+            Environment.Exit(0);
+        }
+    }
+
+    private double grabBallXLast() { return UiState()[8]; }
 
     private void CaptureScreenCrop(int cx, int cy, int w, int h, string path)
     {
@@ -5929,7 +6269,7 @@ internal static class Program
         Native.EnableBestDpiAwareness();
         int selfTest = 0;
         bool dbg = false, yarnTest = false;
-        string settingsShotDir = null, dragTestDirArg = null, actionsTestDirArg = null, bioTestDirArg = null, portalTestDirArg = null, panelTestDirArg = null, origTestDirArg = null, realInputTestDirArg = null;
+        string settingsShotDir = null, dragTestDirArg = null, actionsTestDirArg = null, bioTestDirArg = null, portalTestDirArg = null, panelTestDirArg = null, origTestDirArg = null, realInputTestDirArg = null, chaseVisualDirArg = null;
         foreach (string a in args)
         {
             if (a == "--portal-test") { portalTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorPortalTest"); dbg = true; selfTest = 40; }
@@ -5950,6 +6290,9 @@ internal static class Program
             if (a.StartsWith("--drag-dir=")) dragTestDirArg = a.Substring(11);
             if (a == "--real-input-test") realInputTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorRealInputTest");
             if (a.StartsWith("--real-input-dir=")) realInputTestDirArg = a.Substring("--real-input-dir=".Length);
+            if (a == "--chase-visual-test") realInputTestDirArg = null;
+            if (a == "--chase-visual-test") chaseVisualDirArg = Path.Combine(Path.GetTempPath(), "CatCursorChaseVisual");
+            if (a.StartsWith("--chase-dir=")) chaseVisualDirArg = a.Substring("--chase-dir=".Length);
             if (a == "--orig-test") { origTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorOrigTest"); dbg = true; selfTest = 80; }
             if (a.StartsWith("--orig-dir=")) origTestDirArg = a.Substring(11);
             if (a == "--debug") { dbg = true; if (selfTest <= 0) selfTest = 15; }
@@ -5963,6 +6306,7 @@ internal static class Program
         PetAppContext ctx = new PetAppContext(selfTest, dbg, yarnTest, settingsShotDir);
         if (dragTestDirArg != null) ctx.StartDragTestExternal(dragTestDirArg);
         if (realInputTestDirArg != null) ctx.StartRealInputTestExternal(realInputTestDirArg);
+        if (chaseVisualDirArg != null) ctx.StartChaseVisualTestExternal(chaseVisualDirArg);
         if (origTestDirArg != null) ctx.StartOrigTestExternal(origTestDirArg);
         if (actionsTestDirArg != null) ctx.StartActionsTestExternal(actionsTestDirArg);
         if (bioTestDirArg != null) ctx.StartBioTestExternal(bioTestDirArg);
