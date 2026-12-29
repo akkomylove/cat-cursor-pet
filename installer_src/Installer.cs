@@ -92,7 +92,7 @@ internal static class InstallCore
         using (RegistryKey uk = Registry.CurrentUser.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CatCursorPet"))
         {
             uk.SetValue("DisplayName", "Cat Cursor 小猫光标", RegistryValueKind.String);
-            uk.SetValue("DisplayVersion", "1.1.0", RegistryValueKind.String);
+            uk.SetValue("DisplayVersion", "1.1.1", RegistryValueKind.String);
             uk.SetValue("Publisher", "AKKO", RegistryValueKind.String);
             uk.SetValue("InstallLocation", targetDir, RegistryValueKind.String);
             uk.SetValue("DisplayIcon", mainExe, RegistryValueKind.String);
@@ -136,7 +136,7 @@ internal class InstallerForm : Form
 
     public InstallerForm()
     {
-        Text = "Cat Cursor 小猫光标 v1.1.0 安装程序";
+        Text = "Cat Cursor 小猫光标 v1.1.1 安装程序";
         try { this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -159,7 +159,7 @@ internal class InstallerForm : Form
         Controls.Add(pic);
 
         Label lblTitle = new Label();
-        lblTitle.Text = "Cat Cursor 小猫光标 v1.1.0";
+        lblTitle.Text = "Cat Cursor 小猫光标 v1.1.1";
         lblTitle.Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
         lblTitle.Location = new Point(30, 238); lblTitle.AutoSize = true;
         Controls.Add(lblTitle);
