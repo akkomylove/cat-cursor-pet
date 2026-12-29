@@ -35,16 +35,42 @@ internal static class ActionFx
         return Path.Combine(framesDir, coat, "idle_0_0.png");
     }
 
+    internal static SizeF MeasureStringClean(Graphics g, string text, Font font)
+    {
+        using (StringFormat sf = new StringFormat(StringFormat.GenericTypographic))
+        {
+            sf.FormatFlags = StringFormatFlags.NoWrap;
+            return g.MeasureString(text, font, 4096, sf);
+        }
+    }
+
+    internal static void DrawStringClean(Graphics g, string text, Font font, Color color, RectangleF box, bool centerH, bool centerV)
+    {
+        if (string.IsNullOrEmpty(text) || box.Width <= 0 || box.Height <= 0) return;
+        GraphicsState gs = g.Save();
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        using (StringFormat sf = new StringFormat(StringFormat.GenericTypographic))
+        {
+            sf.FormatFlags = StringFormatFlags.NoWrap;
+            SizeF sz = g.MeasureString(text, font, 4096, sf);
+            float tx = centerH ? (box.X + (box.Width - sz.Width) * 0.5f) : box.X;
+            float ty = centerV ? (box.Y + (box.Height - sz.Height) * 0.5f) : box.Y;
+            if (tx < box.X) tx = box.X;
+            using (Brush b = new SolidBrush(color)) g.DrawString(text, font, b, new PointF(tx, ty), sf);
+        }
+        g.Restore(gs);
+    }
+
     internal static void DrawBubble(Graphics g, string text, float cx, float cy, Color color, bool apple = false)
     {
         double alpha01 = color.A / 255.0;
         if (string.IsNullOrEmpty(text) || alpha01 <= 0.01) return;
         float a = (float)Math.Max(0, Math.Min(1, alpha01));
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (Font f = new Font("Microsoft YaHei UI", apple ? 9.5f : 10.5f, apple ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Point))
+        using (Font f = new Font("Microsoft YaHei UI", apple ? 9.5f : 10f, apple ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Point))
         {
-            Size sz = TextRenderer.MeasureText(text, f, new Size(600, 100), TextFormatFlags.NoPadding);
-            float w = sz.Width + (apple ? 22f : 28f), h = sz.Height + (apple ? 10f : 14f);
+            SizeF sz = MeasureStringClean(g, text, f);
+            float w = sz.Width + (apple ? 24f : 26f), h = sz.Height + (apple ? 12f : 14f);
             float x = cx - w * 0.5f, y = cy - h * 0.5f;
             using (GraphicsPath bp = new GraphicsPath())
             {
@@ -58,8 +84,8 @@ internal static class ActionFx
                 int ba = (int)(235 * a);
                 using (SolidBrush bb = new SolidBrush(apple ? Color.FromArgb((int)(238 * a), 255, 255, 255) : Color.FromArgb(ba, 255, 255, 255))) g.FillPath(bb, bp);
                 using (Pen bpPen = new Pen(apple ? Color.FromArgb((int)(30 * a), 0, 0, 0) : Color.FromArgb((int)(220 * a), 240, 198, 152), apple ? 1f : 1.6f)) g.DrawPath(bpPen, bp);
-                TextRenderer.DrawText(g, text, f, new Rectangle((int)x, (int)y, (int)w, (int)h),
-                    apple ? Color.FromArgb((int)(255 * a), 29, 29, 31) : Color.FromArgb((int)(255 * a), color.R, color.G, color.B), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                Color tcol = apple ? Color.FromArgb((int)(255 * a), 29, 29, 31) : Color.FromArgb((int)(255 * a), color.R, color.G, color.B);
+                DrawStringClean(g, text, f, tcol, new RectangleF(x, y, w, h), true, true);
             }
         }
     }

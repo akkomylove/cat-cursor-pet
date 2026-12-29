@@ -131,9 +131,8 @@ internal static class BioPet
             using (SolidBrush db = new SolidBrush(dotC)) g.FillEllipse(db, x + 11f, topY + 10.5f, 6f, 6f);
 
             string txt = "Lv." + level + " · " + status;
-            using (Font f = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular))
-                TextRenderer.DrawText(g, txt, f, new Rectangle((int)(x + 22), (int)topY, 104, (int)h),
-                    Color.FromArgb(255, 28, 28, 30), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+            using (Font f = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular, GraphicsUnit.Point))
+                ActionFx.DrawStringClean(g, txt, f, Color.FromArgb(255, 28, 28, 30), new RectangleF(x + 22f, topY, w - 87f, h), false, true);
 
             float bx = x + w - 55f, bw = 42f;
             float hf = (float)Math.Max(0, Math.Min(100, hunger)) / 100f;
@@ -161,9 +160,8 @@ internal static class BioPet
             using (Pen p = new Pen(Color.FromArgb(180, accent), 1.2f)) g.DrawPath(p, gp);
         }
         string ctxt = "Lv" + level + " " + status;
-        using (Font f = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold))
-            TextRenderer.DrawText(g, ctxt, f, new Rectangle((int)(cx + 9), (int)topY, 100, (int)ch),
-                Color.FromArgb(255, 56, 50, 46), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+        using (Font f = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold, GraphicsUnit.Point))
+            ActionFx.DrawStringClean(g, ctxt, f, Color.FromArgb(255, 56, 50, 46), new RectangleF(cx + 10f, topY, cw - 72f, ch), false, true);
 
         float cbx = cx + cw - 58f, cbw = 48f;
         using (SolidBrush track = new SolidBrush(Color.FromArgb(232, 233, 238)))
@@ -259,19 +257,18 @@ internal static class BioPet
             }
 
             // Frosted iOS widget clock pill
-            using (Font f = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold))
+            using (Font f = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point))
             {
                 string s = clockText + "  " + label;
-                Size sz = TextRenderer.MeasureText(s, f);
-                float pw = Math.Min(r.Width - 92, sz.Width + 32);
+                SizeF sz = ActionFx.MeasureStringClean(g, s, f);
+                float pw = Math.Min(r.Width - 88, sz.Width + 36);
                 using (GraphicsPath pp = CapsulePath(12, 11, pw, 25))
                 {
                     using (SolidBrush pb = new SolidBrush(night ? Color.FromArgb(48, 255, 255, 255) : Color.FromArgb(206, 255, 255, 255)))
                         g.FillPath(pb, pp);
                 }
-                using (SolidBrush db = new SolidBrush(dotC)) g.FillEllipse(db, 23, 21, 6, 6);
-                TextRenderer.DrawText(g, s, f, new Rectangle(34, 11, (int)pw - 24, 25), txtC,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+                using (SolidBrush db = new SolidBrush(dotC)) g.FillEllipse(db, 23, 20.5f, 6, 6);
+                ActionFx.DrawStringClean(g, s, f, txtC, new RectangleF(34, 11, Math.Max(20, pw - 24), 25), false, true);
             }
             g.Restore(gs);
             return;
@@ -300,14 +297,14 @@ internal static class BioPet
             using (SolidBrush sb = new SolidBrush(Color.FromArgb(250, 192, 74))) g.FillEllipse(sb, r.Width - 42, 14, 20, 20);
         }
 
-        using (Font f = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold))
+        using (Font f = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold, GraphicsUnit.Point))
         {
             string s = clockText + " · " + label;
-            Size sz = TextRenderer.MeasureText(s, f);
-            using (SolidBrush pb = new SolidBrush(Color.FromArgb(205, 255, 255, 255)))
-                g.FillRectangle(pb, 10, 10, Math.Min(r.Width - 70, sz.Width + 18), 24);
-            TextRenderer.DrawText(g, s, f, new Rectangle(19, 10, r.Width - 70, 24), Color.FromArgb(255, 72, 66, 60),
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+            SizeF sz = ActionFx.MeasureStringClean(g, s, f);
+            float pw = Math.Min(r.Width - 66, sz.Width + 24);
+            using (SolidBrush pb = new SolidBrush(Color.FromArgb(215, 255, 255, 255)))
+                g.FillRectangle(pb, 10, 10, pw, 25);
+            ActionFx.DrawStringClean(g, s, f, Color.FromArgb(255, 72, 66, 60), new RectangleF(20, 10, Math.Max(20, pw - 20), 25), false, true);
         }
         g.Restore(gs);
     }
@@ -325,17 +322,16 @@ internal static class BioPet
                 using (Pen p = new Pen(Color.FromArgb(26, 0, 0, 0), 1f)) g.DrawPath(p, hp);
             }
             // iOS blue Lv chip
-            Rectangle chipR = new Rectangle(hr.X + 8, hr.Y + 5, 44, hr.Height - 10);
+            Rectangle chipR = new Rectangle(hr.X + 8, hr.Y + 4, 46, hr.Height - 8);
             using (GraphicsPath cp = CapsulePath(chipR.X, chipR.Y, chipR.Width, chipR.Height))
             using (SolidBrush cb = new SolidBrush(Color.FromArgb(224, 238, 255)))
                 g.FillPath(cb, cp);
-            using (Font cf = new Font("Microsoft YaHei UI", 7.5f, FontStyle.Bold))
-                TextRenderer.DrawText(g, "Lv." + level, cf, chipR, Color.FromArgb(0, 102, 220),
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            using (Font cf = new Font("Microsoft YaHei UI", 7.5f, FontStyle.Bold, GraphicsUnit.Point))
+                ActionFx.DrawStringClean(g, "Lv." + level, cf, Color.FromArgb(0, 102, 220), chipR, true, true);
 
-            using (Font sf = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular))
-                TextRenderer.DrawText(g, status, sf, new Rectangle(chipR.Right + 8, hr.Y, 130, hr.Height),
-                    Color.FromArgb(255, 38, 38, 42), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+            using (Font sf = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular, GraphicsUnit.Point))
+                ActionFx.DrawStringClean(g, status, sf, Color.FromArgb(255, 38, 38, 42),
+                    new RectangleF(chipR.Right + 8, hr.Y, Math.Max(40, hr.Width - (chipR.Right - hr.X) - 86), hr.Height), false, true);
 
             int bx = hr.Right - 70, bw = 54;
             float hf = (float)Math.Max(0, Math.Min(100, hunger)) / 100f;
@@ -359,9 +355,9 @@ internal static class BioPet
         using (Pen hpen = new Pen(Color.FromArgb(235, 175, 44), 1f))
         using (GraphicsPath hp2 = UiStyle.RoundPath(hr, 10))
             g.DrawPath(hpen, hp2);
-        using (Font hf = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold))
-            TextRenderer.DrawText(g, "Lv." + level + " " + status, hf, new Rectangle(hr.X + 10, hr.Y, 140, hr.Height),
-                Color.FromArgb(75, 68, 60), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+        using (Font hf = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold, GraphicsUnit.Point))
+            ActionFx.DrawStringClean(g, "Lv." + level + " " + status, hf, Color.FromArgb(75, 68, 60),
+                new RectangleF(hr.X + 12, hr.Y, Math.Max(40, hr.Width - 98), hr.Height), false, true);
         int cbx = hr.Right - 72, cbw = 62;
         using (SolidBrush tb = new SolidBrush(Color.FromArgb(232, 232, 236)))
         {

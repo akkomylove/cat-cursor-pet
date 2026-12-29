@@ -756,6 +756,26 @@ internal class PetAppContext : ApplicationContext
     }
 
     internal void RequestCoatChangePublic(string target) { RequestCoatChange(target); }
+    private System.Media.SoundPlayer sndPreviewLaowu;
+    private MemoryStream msPreviewLaowu;
+    internal void PlayLaowuPreviewPublic()
+    {
+        if (portalMuteForTest) return;
+        try
+        {
+            string fp = Path.Combine(Path.Combine(baseDir, "sounds"), "laowu_one.wav");
+            if (!File.Exists(fp)) return;
+            if (sndPreviewLaowu == null) sndPreviewLaowu = new System.Media.SoundPlayer();
+            try { sndPreviewLaowu.Stop(); } catch { }
+            byte[] bytes = File.ReadAllBytes(fp);
+            if (msPreviewLaowu != null) msPreviewLaowu.Dispose();
+            msPreviewLaowu = new MemoryStream(bytes);
+            sndPreviewLaowu.Stream = msPreviewLaowu;
+            sndPreviewLaowu.Load();
+            sndPreviewLaowu.Play();
+        }
+        catch { }
+    }
 
     internal void RequestCoatChange(string target)
     {
@@ -2351,6 +2371,195 @@ internal class PetAppContext : ApplicationContext
 
     internal void StartPortalTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { RunPortalAutoTest(dir); }); }
 
+    internal void StartPanelTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { RunPanelAutoTest(dir); }); }
+
+    private void CaptureFormToFile(Form f, string path)
+    {
+        if (f == null || f.IsDisposed) return;
+        Rectangle r = new Rectangle(f.Left, f.Top, f.Width, f.Height);
+        using (Bitmap bmp = new Bitmap(Math.Max(1, r.Width), Math.Max(1, r.Height)))
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+            bmp.Save(path, ImageFormat.Png);
+        }
+    }
+
+    private void RunPanelAutoTest(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            byte[] origSettings = File.Exists(settingsFile) ? File.ReadAllBytes(settingsFile) : null;
+            string origCoat = coat;
+            bool origDot = dotEnabled;
+            Thread.Sleep(1200);
+
+            int defOW = 0, defOH = 0, minOW = 0, minOH = 0;
+            int sumOverlap = 0, sumTextWide = 0, sumOob = 0;
+            bool fitOnScreenDefault = true;
+            List<string> auditLogs = new List<string>();
+
+            win.Invoke(new Action(delegate
+            {
+                OpenSettingsPanel();
+                settingsFormRef.TopMost = true;
+                Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+                settingsFormRef.Location = new Point(wa.Left, wa.Top);
+                defOW = Math.Min(settingsFormRef.Width, wa.Width);
+                defOH = Math.Min(settingsFormRef.Height, wa.Height);
+                minOW = settingsFormRef.MinimumSize.Width;
+                minOH = settingsFormRef.MinimumSize.Height;
+                settingsFormRef.TestSetOuterSize(defOW, defOH, false);
+                settingsFormRef.Location = new Point(wa.Left, wa.Top);
+                fitOnScreenDefault = (settingsFormRef.Bottom <= wa.Bottom && settingsFormRef.Right <= wa.Right);
+            }));
+            Thread.Sleep(500);
+
+            string[,] shots = {
+                { "0", "0", "walk", "apple_tab1_speed.png", "", "1", "0" },
+                { "1", "1", "", "apple_tab2_look.png", "", "1", "0" },
+                { "2", "2", "", "apple_tab3_actions.png", "", "1", "0" },
+                { "3", "0", "bellyRub", "apple_tab4_funactions.png", "", "1", "0" },
+                { "4", "2", "", "apple_tab5_yarn.png", "", "1", "0" },
+                { "5", "3", "", "apple_tab6_drag.png", "", "1", "0" },
+                { "6", "4", "", "apple_tab7_bio_apple.png", "23.5", "1", "0" },
+                { "6", "4", "", "apple_tab7_bio_meal_apple.png", "12.5", "1", "0" },
+                { "6", "4", "", "classic_tab7_bio_night.png", "23.5", "0", "0" },
+                { "6", "4", "", "classic_tab7_bio_meal.png", "12.5", "0", "0" },
+                { "3", "0", "scratchFront", "classic_tab4_funactions.png", "", "0", "0" },
+                { "0", "1", "", "apple_preview_follow.png", "", "1", "0" },
+                { "0", "3", "", "apple_preview_drag.png", "", "1", "0" },
+                { "0", "2", "", "apple_preview_yarn.png", "", "1", "0" },
+                { "0", "0", "walk", "minwin_tab1_speed.png", "", "1", "1" },
+                { "1", "1", "", "minwin_tab2_look.png", "", "1", "1" },
+                { "3", "0", "scratchFront", "minwin_tab4_funactions.png", "", "1", "1" },
+                { "6", "4", "", "minwin_tab7_bio.png", "23.5", "1", "1" },
+                { "0", "0", "walk", "maxwin_tab1_speed.png", "", "1", "2" },
+                { "3", "0", "scratchFront", "maxwin_tab4_funactions.png", "", "1", "2" }
+            };
+
+            for (int i = 0; i < shots.GetLength(0); i++)
+            {
+                int ti = int.Parse(shots[i, 0]), mm = int.Parse(shots[i, 1]), modeSz = int.Parse(shots[i, 6]);
+                string clip = shots[i, 2], fn = shots[i, 3], simH = shots[i, 4], uiSt = shots[i, 5];
+                int o = 0, tw = 0, ob = 0;
+                win.Invoke(new Action(delegate
+                {
+                    petUiStyle = int.Parse(uiSt);
+                    if (simH != "") { bioSimTime = true; bioSimHour = double.Parse(simH, System.Globalization.CultureInfo.InvariantCulture); }
+                    else bioSimTime = false;
+                    Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+                    settingsFormRef.WindowState = FormWindowState.Normal;
+                    settingsFormRef.Location = new Point(wa.Left, wa.Top);
+                    if (modeSz == 1) settingsFormRef.TestSetOuterSize(minOW, minOH, false);
+                    else if (modeSz == 2) settingsFormRef.TestSetOuterSize(defOW, defOH, true);
+                    else settingsFormRef.TestSetOuterSize(defOW, defOH, false);
+                    settingsFormRef.Location = new Point(wa.Left, wa.Top);
+                    settingsFormRef.TestSetView(ti, mm, clip);
+                    if (modeSz != 2 && settingsFormRef.Bottom > wa.Bottom) fitOnScreenDefault = false;
+                    int oo, tt, bb;
+                    string rep = settingsFormRef.TestAuditLayout(out oo, out tt, out bb);
+                    o = oo; tw = tt; ob = bb;
+                    if (!string.IsNullOrEmpty(rep)) auditLogs.Add(fn + " => " + rep);
+                }));
+                sumOverlap += o; sumTextWide += tw; sumOob += ob;
+                Thread.Sleep(950);
+                win.Invoke(new Action(delegate
+                {
+                    settingsFormRef.Activate();
+                    settingsFormRef.Refresh();
+                    Application.DoEvents();
+                    CaptureFormToFile(settingsFormRef, Path.Combine(dir, fn));
+                }));
+            }
+
+            // GuideForm tests across chapters and sizes
+            int guideChaptersOk = 0, guideOverlap = 0;
+            string[] guideShots = { "guide_ch0_basics.png", "guide_ch1_actions.png", "guide_ch4_portal.png", "guide_ch6_credit.png" };
+            int[] guideSecs = { 0, 1, 4, 6 };
+            win.Invoke(new Action(delegate
+            {
+                GuideForm.ShowGuide(settingsFormRef, 0);
+            }));
+            for (int gi = 0; gi < guideSecs.Length; gi++)
+            {
+                int sec = guideSecs[gi];
+                win.Invoke(new Action(delegate
+                {
+                    GuideForm g = GuideForm.CurrentInstance;
+                    if (g != null)
+                    {
+                        if (g.WindowState != FormWindowState.Normal) g.WindowState = FormWindowState.Normal;
+                        Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+                        g.Size = new Size(Math.Min(980, wa.Width - 20), Math.Min(650, wa.Height - 20));
+                        g.Location = new Point(wa.Left + 10, wa.Top + 10);
+                        g.SelectChapter(sec);
+                        g.TopMost = true; g.Activate();
+                        if (g.TestTopicCardCount() > 0) guideChaptersOk++;
+                    }
+                }));
+                Thread.Sleep(800);
+                win.Invoke(new Action(delegate
+                {
+                    if (GuideForm.CurrentInstance != null) CaptureFormToFile(GuideForm.CurrentInstance, Path.Combine(dir, guideShots[gi]));
+                }));
+            }
+            // Also test guide at minimum size and small-size narrow wrapping
+            win.Invoke(new Action(delegate
+            {
+                GuideForm g = GuideForm.CurrentInstance;
+                if (g != null)
+                {
+                    g.Size = new Size(g.MinimumSize.Width, g.MinimumSize.Height);
+                    g.SelectChapter(0);
+                }
+            }));
+            Thread.Sleep(700);
+            win.Invoke(new Action(delegate
+            {
+                if (GuideForm.CurrentInstance != null) CaptureFormToFile(GuideForm.CurrentInstance, Path.Combine(dir, "guide_minsize_ch0.png"));
+            }));
+            guideOverlap = guideChaptersOk == 0 ? 1 : 0;
+
+            // SyncFromApp & interaction round-trip check
+            bool syncOk = false, roundTripOk = false;
+            win.Invoke(new Action(delegate
+            {
+                try
+                {
+                    settingsFormRef.TestSetView(0, 0, "walk");
+                    double orig = maxSpeedBase;
+                    maxSpeedBase = 1234; SaveSettings();
+                    roundTripOk = File.ReadAllText(settingsFile).Contains("maxSpeed=1234");
+                    maxSpeedBase = orig;
+                    syncOk = true;
+                }
+                catch (Exception exSync) { Log("PanelTest sync err " + exSync.Message); syncOk = false; }
+            }));
+
+            foreach (string s in auditLogs) Log("PanelAuditDetail " + s);
+            win.Invoke(new Action(delegate
+            {
+                if (GuideForm.CurrentInstance != null && !GuideForm.CurrentInstance.IsDisposed) { GuideForm.CurrentInstance.TopMost = false; GuideForm.CurrentInstance.Close(); }
+                if (origSettings != null) File.WriteAllBytes(settingsFile, origSettings);
+                LoadSettings();
+                coat = origCoat;
+                SetCoat(origCoat);
+                ApplyDotStyleToCursor();
+                if (dotEnabled) cursors.ApplyDot();
+                else if (cursors.DotApplied) cursors.RestoreOriginal();
+                bioSimTime = false;
+                if (settingsFormRef != null && !settingsFormRef.IsDisposed) { settingsFormRef.TopMost = false; settingsFormRef.Close(); }
+            }));
+            bool allOk = (sumOverlap == 0 && sumTextWide == 0 && sumOob == 0 && fitOnScreenDefault && syncOk && roundTripOk && guideChaptersOk == guideSecs.Length);
+            Log(string.Format("PanelSummary overlaps={0} textWide={1} oob={2} fitOnScreen={3} guideOk={4}/{5} syncOk={6} roundTripOk={7} defaultSize={8}x{9} minSize={10}x{11} shots={12} ALL_OK={13}",
+                sumOverlap, sumTextWide, sumOob, fitOnScreenDefault, guideChaptersOk, guideSecs.Length, syncOk, roundTripOk, defOW, defOH, minOW, minOH, Directory.GetFiles(dir, "*.png").Length, allOk));
+            Environment.Exit(allOk ? 0 : 2);
+        }
+        catch (Exception ex) { Log("PanelTest err " + ex.ToString()); Environment.Exit(4); }
+    }
+
     private Bitmap CloneCanvasComposited(Color bg)
     {
         Bitmap copy = new Bitmap(winPx, winPx, PixelFormat.Format32bppArgb);
@@ -3439,6 +3648,8 @@ internal class PetAppContext : ApplicationContext
         try { if (cursors != null && cursors.DotApplied) cursors.RestoreOriginal(); } catch { }
         try { ClearFrameCache(); } catch { }
         try { if (portalFx != null) portalFx.DisposeAll(); } catch { }
+        try { if (sndPreviewLaowu != null) { sndPreviewLaowu.Stop(); sndPreviewLaowu.Dispose(); sndPreviewLaowu = null; } } catch { }
+        try { if (msPreviewLaowu != null) { msPreviewLaowu.Dispose(); msPreviewLaowu = null; } } catch { }
         if (yarnFrames != null) { foreach (Bitmap b in yarnFrames) if (b != null) b.Dispose(); yarnFrames = null; }
         if (tray != null) { try { tray.Visible = false; tray.Icon.Dispose(); tray.Dispose(); } catch { } }
         if (oldObj != IntPtr.Zero) Native.SelectObject(memDc, oldObj);
@@ -3458,10 +3669,12 @@ internal static class Program
         Native.EnableBestDpiAwareness();
         int selfTest = 0;
         bool dbg = false, yarnTest = false;
-        string settingsShotDir = null, dragTestDirArg = null, actionsTestDirArg = null, bioTestDirArg = null, portalTestDirArg = null;
+        string settingsShotDir = null, dragTestDirArg = null, actionsTestDirArg = null, bioTestDirArg = null, portalTestDirArg = null, panelTestDirArg = null;
         foreach (string a in args)
         {
             if (a == "--portal-test") { portalTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorPortalTest"); dbg = true; selfTest = 40; }
+            if (a == "--panel-test") { panelTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorPanelTest"); dbg = true; selfTest = 120; }
+            if (a.StartsWith("--panel-dir=")) { panelTestDirArg = a.Substring(12); dbg = true; if (selfTest < 90) selfTest = 120; }
             if (a.StartsWith("--portal-dir=")) portalTestDirArg = a.Substring(13);
             if (a == "--selftest") selfTest = 25;
             if (a.StartsWith("--selftest:")) int.TryParse(a.Substring(11), out selfTest);
@@ -3484,6 +3697,7 @@ internal static class Program
         if (actionsTestDirArg != null) ctx.StartActionsTestExternal(actionsTestDirArg);
         if (bioTestDirArg != null) ctx.StartBioTestExternal(bioTestDirArg);
         if (portalTestDirArg != null) ctx.StartPortalTestExternal(portalTestDirArg);
+        if (panelTestDirArg != null) ctx.StartPanelTestExternal(panelTestDirArg);
         Application.Run(ctx);
     }
 }

@@ -69,7 +69,7 @@ internal class ModernCard : Panel
             using (Pen p = new Pen(UiStyle.Line, 1f)) e.Graphics.DrawPath(p, gp);
         }
         if (!string.IsNullOrEmpty(Title))
-            TextRenderer.DrawText(e.Graphics, Title, UiStyle.FH, new Rectangle(22, 14, Width - 44, 28), UiStyle.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(e.Graphics, Title, UiStyle.FH, new Rectangle(26, 14, Width - 52, 30), UiStyle.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         base.OnPaint(e);
     }
 }
@@ -132,6 +132,35 @@ internal class ToggleSwitch : Control
             e.Graphics.FillEllipse(sh, on ? 20 : 3, 4, 16, 16);
         using (SolidBrush thumb = new SolidBrush(Color.White))
             e.Graphics.FillEllipse(thumb, on ? 19 : 2, 3, 16, 16);
+    }
+}
+
+internal class ColorSwatch : Control
+{
+    public Color SwColor;
+    public bool IsSelected = false;
+    public ColorSwatch(Color c)
+    {
+        SwColor = c;
+        Size = new Size(28, 28);
+        Cursor = Cursors.Hand;
+        TabStop = false;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Color pbg = Parent != null ? Parent.BackColor : Color.White;
+        using (Brush b = new SolidBrush(pbg)) e.Graphics.FillRectangle(b, ClientRectangle);
+        if (IsSelected)
+        {
+            using (Pen p = new Pen(UiStyle.Accent, 2.4f)) e.Graphics.DrawEllipse(p, 1, 1, Width - 3, Height - 3);
+        }
+        int pad = 5, d = Math.Min(Width, Height) - 2 * pad;
+        using (Brush b = new SolidBrush(SwColor)) e.Graphics.FillEllipse(b, pad, pad, d, d);
+        Color swc = SwColor;
+        using (Pen p = new Pen(swc.GetBrightness() > 0.92f ? Color.FromArgb(185, 190, 198) : Color.FromArgb(50, 0, 0, 0), 1.1f))
+            e.Graphics.DrawEllipse(p, pad, pad, d, d);
     }
 }
 
@@ -528,6 +557,31 @@ internal class SettingsForm : Form
     private SegmentedControl navSeg, modeSeg;
     private Panel[] pages;
     private bool syncing = false;
+    private bool built = false, relayingOut = false;
+    private float dpiScale = 1f;
+    private readonly ToolTip tip = new ToolTip();
+    private readonly Dictionary<string, Font> fontCache = new Dictionary<string, Font>();
+    private readonly List<Image> ownedImages = new List<Image>();
+
+    // Page models for responsive layout
+    private sealed class CardModel
+    {
+        public ModernCard Card;
+        public int GuideSection = -1;
+        public Label GuideLink;
+        public readonly List<Func<int, int, int, int>> Rows = new List<Func<int, int, int, int>>();
+    }
+    private sealed class PageModel
+    {
+        public Panel Panel;
+        public readonly List<Func<int, int, int, int>> Blocks = new List<Func<int, int, int, int>>();
+    }
+    private PageModel[] pageModels;
+    private CardModel[] lastCardsLaidOut = new CardModel[0];
+    private Panel hostPanel, bottomBar, headerPanel, footerDivider;
+    private Label lblHeaderTitle, lblHeaderSub, lblFooterHint, lblFooterCredit;
+    private RoundButton btnGuideTop, btnReset, btnDone;
+    private Image iconThumb;
 
     // Preview state
     private int mode = 0;
@@ -544,13 +598,17 @@ internal class SettingsForm : Form
     private string pCacheCoat = "";
     private Bitmap[] yarnImgs = null;
 
-    // Sim state (stage coordinates)
+    // Sim state (stage coordinates in fixed 308x212 virtual space)
     private double sx = 154, sy = 104, svx = 0, svy = 0, sh = 0;
     private double sWalkStart = 0, sWalkOff = 0, sRunHold = 0, sIdleClock = 0, sClock = 0, sGaitHz = 1.0;
     private string sCurClip = "idle";
     private double sClipClock = 0;
     private PointF lastMouseInStage = new PointF(-1, -1);
     private DateTime mouseLeaveTime = DateTime.MinValue;
+    private float stageK = 1f, stageOX = 0f, stageOY = 0f;
+    private Bitmap stageBuffer;
+    private int stageBufDpiX = 0, stageBufDpiY = 0;
+    private const int VirtW = 308, VirtH = 212;
 
     // Stage drag interaction state for preview mode 3
     private bool sDragging = false, sAutoDrag = false;
@@ -566,6 +624,7 @@ internal class SettingsForm : Form
     private readonly PointF[] ybTail = new PointF[14];
     private readonly Random yRng = new Random(42);
 
+    private ModernCard previewCard;
     private StageBox stage;
     private Label lblFrameInfo, lblModeHint, lblActTry, lblDirMid, lblPetHead, lblPetNext;
     private RoundButton bPrevF, bNextF, bDesktopActBtn;
@@ -589,86 +648,93 @@ internal class SettingsForm : Form
     private Label lblBioStatus;
     private double petUiTickClock = 0;
     private SkinCard[] skinCards;
-    private Button[] colorSwatches;
+    private ColorSwatch[] colorSwatches;
     private readonly Color[] swatchColors = {
         Color.FromArgb(255,255,255), Color.FromArgb(235,175,44), Color.FromArgb(244,154,193),
         Color.FromArgb(92,203,154), Color.FromArgb(90,169,230), Color.FromArgb(43,43,46)
     };
+    private SegmentedControl segScratchMode;
 
-    public SettingsForm(PetAppContext app)
+    public SettingsForm(PetAppContext appCtx)
     {
-        this.app = app;
+        app = appCtx;
         AutoScaleMode = AutoScaleMode.None;
-        Text = "Cat Cursor 设置中心";
-        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-        ClientSize = new Size(1040, 818);
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
+        using (Graphics dg = CreateGraphics()) dpiScale = Math.Max(0.75f, dg.DpiX / 96f);
         BackColor = UiStyle.WindowBg;
         Font = UiStyle.FBody;
+        Text = "Cat Cursor 设置";
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
+        StartPosition = FormStartPosition.Manual;
+        KeyPreview = true;
+
+        Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+        int minOW = Math.Max(880, Math.Min(980, (int)(wa.Width * 0.86)));
+        int minOH = Math.Max(560, Math.Min(600, (int)(wa.Height * 0.86)));
+        MinimumSize = new Size(minOW, minOH);
+        int defOW = Math.Max(minOW, Math.Min(1240, wa.Width - 28));
+        int defOH = Math.Max(minOH, Math.Min(880, wa.Height - 16));
+        Width = defOW; Height = defOH;
+        Location = new Point(wa.Left + Math.Max(0, (wa.Width - Width) / 2), wa.Top + Math.Max(0, (wa.Height - Height) / 2));
 
         BuildHeader();
         BuildPages();
         BuildPreviewPanel();
         BuildBottomBar();
-
+        built = true;
+        PerformFullRelayout();
         SyncFromApp();
-        DisableAutoSizeLabels(this);
+        SetPreviewMode(0);
 
         pTimer = new Timer();
         pTimer.Interval = 33;
         pTimer.Tick += OnPreviewTick;
-        lastPrevTick = DateTime.Now;
         pTimer.Start();
-
-        Activated += delegate { if (!syncing) RefreshControlsLight(); };
+        lastPrevTick = DateTime.Now;
+        Activated += delegate { RefreshControlsLight(); };
+        KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Close(); };
     }
 
-    private static void DisableAutoSizeLabels(Control root)
+    // ---------------- Helpers ----------------
+    private int S(int logicalPx) { return Math.Max(1, logicalPx); }
+
+    private Font SF(float pt, FontStyle style)
     {
-        foreach (Control c in root.Controls)
-        {
-            Label l = c as Label;
-            if (l != null) { l.AutoSize = false; l.AutoEllipsis = false; l.UseCompatibleTextRendering = false; }
-            if (c.HasChildren) DisableAutoSizeLabels(c);
-        }
+        string k = pt.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "|" + ((int)style).ToString();
+        Font f;
+        if (fontCache.TryGetValue(k, out f)) return f;
+        f = new Font("Microsoft YaHei UI", pt, style, GraphicsUnit.Point);
+        fontCache[k] = f;
+        return f;
     }
 
     private Label MakeLabel(Control parent, string text, Font font, Color color, int x, int y, int w, int h, ContentAlignment align)
     {
         Label l = new Label();
-        l.Text = text; l.Font = font; l.ForeColor = color;
-        l.AutoSize = false; l.BackColor = Color.Transparent;
-        l.TextAlign = align;
+        l.Text = text; l.Font = font; l.ForeColor = color; l.BackColor = Color.Transparent;
+        l.AutoSize = false; l.TextAlign = align;
         l.SetBounds(x, y, w, h);
         parent.Controls.Add(l);
         return l;
     }
 
-    private Panel MakeDivider(Control parent, int x, int y, int w)
+    private RoundButton MakeBtn(string text, bool primary, Color customBack, bool useCustom, EventHandler onClick, string tipText)
     {
-        Panel p = new Panel();
-        p.BackColor = UiStyle.SoftLine;
-        p.SetBounds(x, y, w, 1);
-        parent.Controls.Add(p);
-        return p;
+        RoundButton b = new RoundButton();
+        b.Text = text;
+        b.Font = SF(9f, FontStyle.Regular);
+        b.PrimaryStyle = primary;
+        if (useCustom) b.CustomBack = customBack;
+        b.TabStop = false;
+        if (onClick != null) b.Click += onClick;
+        if (!string.IsNullOrEmpty(tipText)) tip.SetToolTip(b, tipText);
+        return b;
     }
 
-    private ToggleSwitch AddToggleRow(Control parent, string key, string text, string hint, int y, bool applyOn, int rowW = 648)
+    private void OpenGuide(int section)
     {
-        MakeLabel(parent, text, UiStyle.FH, UiStyle.Ink, 22, y, rowW - 158, 28, ContentAlignment.MiddleLeft);
-        ToggleSwitch t = new ToggleSwitch();
-        t.SetBounds(rowW - 62, y + 3, 40, 22);
-        t.CheckedChanged += delegate { if (!syncing) { applyToggle(key, t.Checked, applyOn); } };
-        parent.Controls.Add(t);
-        checks[key] = t;
-        if (!string.IsNullOrEmpty(hint))
-            MakeLabel(parent, hint, UiStyle.FSmall, UiStyle.Muted, 22, y + 29, rowW - 78, 20, ContentAlignment.MiddleLeft);
-        return t;
+        GuideForm.ShowGuide(this, section);
     }
-
-    private delegate void ToggleApply(bool value);
 
     private void applyToggle(string key, bool val, bool fallbackApply)
     {
@@ -706,117 +772,9 @@ internal class SettingsForm : Form
         if (key == "dotEnabled" || key == "catVisible") RefreshControlsLight();
     }
 
-    private void BuildHeader()
-    {
-        PictureBox catIcon = new PictureBox();
-        catIcon.SetBounds(26, 20, 38, 38);
-        catIcon.SizeMode = PictureBoxSizeMode.Zoom;
-        catIcon.BackColor = UiStyle.WindowBg;
-        catIcon.Image = MakeCatThumb("white", 76);
-        Controls.Add(catIcon);
-
-        MakeLabel(this, "Cat Cursor 设置中心", UiStyle.FTitle, UiStyle.Ink, 76, 15, 420, 34, ContentAlignment.MiddleLeft);
-        MakeLabel(this, "外观、速度、动作与互动偏好 · 所有修改实时应用到桌面并自动保存", UiStyle.FSub, UiStyle.Muted, 77, 50, 640, 24, ContentAlignment.MiddleLeft);
-
-        PillBadge badge = new PillBadge();
-        badge.SetBounds(844, 26, 172, 32);
-        Controls.Add(badge);
-
-        navSeg = new SegmentedControl(new string[] { "速度手感", "外观", "动作习惯", "趣味动作", "毛线球", "拖拽抓起", "电子宠物" });
-        navSeg.Font = UiStyle.FH;
-        navSeg.SetBounds(24, 88, 992, 42);
-        navSeg.SelectedIndexChanged += delegate { SetPageIndex(navSeg.SelectedIndex); };
-        Controls.Add(navSeg);
-    }
-
-    private void BuildBottomBar()
-    {
-        MakeDivider(this, 24, 762, 992);
-        MakeLabel(this, "调好后直接关闭窗口即可；参数已自动保存到本地配置。", UiStyle.FSub, UiStyle.Muted, 26, 778, 680, 26, ContentAlignment.MiddleLeft);
-
-        RoundButton btnReset = new RoundButton();
-        btnReset.Text = "恢复全部默认"; btnReset.SetBounds(780, 770, 134, 38);
-        btnReset.Click += delegate
-        {
-            if (MessageBox.Show(this, "确定要把速度、大小、动作、光标等全部参数恢复成出厂默认值吗？", "恢复默认设置",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-            {
-                app.ResetAllToDefaults();
-                SyncFromApp();
-            }
-        };
-        Controls.Add(btnReset);
-
-        RoundButton btnOk = new RoundButton();
-        btnOk.Text = "完成"; btnOk.PrimaryStyle = true;
-        btnOk.SetBounds(926, 770, 90, 38);
-        btnOk.Font = UiStyle.FH;
-        btnOk.Click += delegate { Close(); };
-        Controls.Add(btnOk);
-        AcceptButton = btnOk;
-    }
-
-    private void BuildPages()
-    {
-        Panel host = new Panel();
-        host.BackColor = UiStyle.WindowBg;
-        host.SetBounds(24, 140, 648, 608);
-        Controls.Add(host);
-
-        pages = new Panel[7];
-        for (int i = 0; i < 7; i++)
-        {
-            pages[i] = new Panel();
-            pages[i].BackColor = UiStyle.WindowBg;
-            pages[i].AutoScroll = false;
-            pages[i].AutoScrollMargin = new Size(0, 14);
-            pages[i].SetBounds(0, 0, 648, 608);
-            pages[i].Visible = (i == 0);
-            host.Controls.Add(pages[i]);
-        }
-
-        BuildSpeedPage(pages[0]);
-        BuildLookPage(pages[1]);
-        BuildActionPage(pages[2]);
-        BuildFunActionPage(pages[3]);
-        BuildYarnPage(pages[4]);
-        BuildDragPage(pages[5]);
-        BuildBioPetPage(pages[6]);
-    }
-
-    private void SetPageIndex(int idx)
-    {
-        if (pages == null) return;
-        for (int i = 0; i < pages.Length; i++) pages[i].Visible = (i == idx);
-        if (navSeg != null && navSeg.SelectedIndex != idx) navSeg.SelectedIndex = idx;
-    }
-
-    private NiceSlider AddSliderRow(Control parent, string key, string title, string hint,
-        int min, int max, string unitText, double scaleDiv, Action<double> apply, int y, int x = 22, int rowW = 604)
-    {
-        MakeLabel(parent, title, UiStyle.FBody, UiStyle.InkSoft, x, y, rowW - 168, 26, ContentAlignment.MiddleLeft);
-        Label v = MakeLabel(parent, "", UiStyle.FVal, UiStyle.AccentText, x + rowW - 156, y, 156, 26, ContentAlignment.MiddleRight);
-        valLabels[key] = v;
-        MakeLabel(parent, hint, UiStyle.FSmall, UiStyle.Muted, x, y + 25, rowW, 20, ContentAlignment.MiddleLeft);
-
-        NiceSlider s = new NiceSlider();
-        s.Minimum = min; s.Maximum = max;
-        s.SetBounds(x, y + 46, rowW, 26);
-        sliders[key] = s;
-        parent.Controls.Add(s);
-
-        s.ValueChanged += delegate
-        {
-            double dv = s.Value / scaleDiv;
-            v.Text = (key == "bioSimHour" || key == "bioWakeHour" || key == "bioSleepHour") ? BioPet.FormatHour(dv) : FormatVal(dv, unitText);
-            if (!syncing) { apply(dv); AfterAnyChange(); }
-        };
-        return s;
-    }
-
     private string FormatVal(double v, string unit)
     {
-        string n = unit == "s" || unit == "px" || unit == "px/s" || unit == "秒" ? v.ToString("0.#") : v.ToString("0.00");
+        string n = (unit == "s" || unit == "px" || unit == "px/s" || unit == "秒" || unit == "%") ? v.ToString("0.#") : v.ToString("0.00");
         return n + " " + unit;
     }
 
@@ -826,48 +784,467 @@ internal class SettingsForm : Form
         app.RefreshMenuChecks();
     }
 
-    private void BuildSpeedPage(Panel p)
+    // ---------------- Card & Row Builders ----------------
+    private CardModel NewCard(string title, int guideSection)
     {
-        ModernCard cardA = new ModernCard();
-        cardA.Title = "移动手感与预设";
-        cardA.SetBounds(0, 0, 648, 378);
-        p.Controls.Add(cardA);
+        ModernCard card = new ModernCard();
+        card.Title = title;
+        card.BackColor = UiStyle.WindowBg;
+        CardModel cm = new CardModel();
+        cm.Card = card;
+        cm.GuideSection = guideSection;
+        if (guideSection >= 0)
+        {
+            Label gl = MakeLabel(card, "指南 ›", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 60, 28, ContentAlignment.MiddleRight);
+            gl.Cursor = Cursors.Hand;
+            int sec = guideSection;
+            gl.Click += delegate { OpenGuide(sec); };
+            tip.SetToolTip(gl, "打开使用指南查看详细玩法与原理");
+            cm.GuideLink = gl;
+        }
+        return cm;
+    }
 
-        string[] names = { "慢速优雅", "默认手感", "疾风灵敏" };
+    private void AddFull(PageModel pm, CardModel cm)
+    {
+        pm.Panel.Controls.Add(cm.Card);
+        pm.Blocks.Add(delegate(int x, int y, int w) { return LayoutCard(cm, x, y, w, 0); });
+    }
+
+    private void AddPair(PageModel pm, CardModel a, CardModel b)
+    {
+        pm.Panel.Controls.Add(a.Card);
+        pm.Panel.Controls.Add(b.Card);
+        pm.Blocks.Add(delegate(int x, int y, int w)
+        {
+            int pairMinW = S(660), gap = S(20);
+            if (w >= pairMinW)
+            {
+                int hw = (w - gap) / 2;
+                int h1 = LayoutCard(a, x, y, hw, 0);
+                int h2 = LayoutCard(b, x + hw + gap, y, w - hw - gap, 0);
+                int mh = Math.Max(h1, h2);
+                if (h1 < mh) LayoutCard(a, x, y, hw, mh);
+                if (h2 < mh) LayoutCard(b, x + hw + gap, y, w - hw - gap, mh);
+                return mh;
+            }
+            int ga = S(16);
+            int ha = LayoutCard(a, x, y, w, 0);
+            int hb = LayoutCard(b, x, y + ha + ga, w, 0);
+            return ha + ga + hb;
+        });
+    }
+
+    private int LayoutCard(CardModel cm, int x, int y, int w, int minH)
+    {
+        int padX = S(24);
+        int topY = cm.Card.ShowTitle ? S(54) : S(20);
+        int bottomPad = S(22);
+        int gapY = S(12);
+        int innerW = Math.Max(80, w - 2 * padX);
+        int cy = topY;
+        for (int i = 0; i < cm.Rows.Count; i++)
+        {
+            int used = cm.Rows[i](padX, cy, innerW);
+            cy += used + gapY;
+        }
+        if (cm.Rows.Count > 0) cy -= gapY;
+        int h = Math.Max(minH, cy + bottomPad);
+        cm.Card.SetBounds(x, y, w, h);
+        if (cm.GuideLink != null)
+        {
+            cm.GuideLink.SetBounds(w - padX - S(64), S(13), S(64), S(28));
+            cm.GuideLink.Visible = cm.GuideSection >= 0;
+        }
+        return h;
+    }
+
+    private void AddToggleTo(CardModel cm, string key, string text, string tipText, bool fallbackApply)
+    {
+        Label l = MakeLabel(cm.Card, text, SF(9f, FontStyle.Regular), UiStyle.InkSoft, 0, 0, 100, 34, ContentAlignment.MiddleLeft);
+        ToggleSwitch t = new ToggleSwitch();
+        cm.Card.Controls.Add(t);
+        t.CheckedChanged += delegate { if (!syncing) applyToggle(key, t.Checked, fallbackApply); };
+        checks[key] = t;
+        if (!string.IsNullOrEmpty(tipText)) { tip.SetToolTip(l, tipText); tip.SetToolTip(t, tipText); }
+        cm.Rows.Add(delegate(int x, int y, int w)
+        {
+            l.SetBounds(x, y, Math.Max(40, w - S(54)), S(34));
+            t.SetBounds(x + w - S(40), y + (S(34) - S(22)) / 2, S(40), S(22));
+            return S(34);
+        });
+    }
+
+    private void AddTogglePairTo(CardModel cm, string k1, string t1, string tip1, string k2, string t2, string tip2)
+    {
+        Label l1 = MakeLabel(cm.Card, t1, SF(9f, FontStyle.Regular), UiStyle.InkSoft, 0, 0, 100, 34, ContentAlignment.MiddleLeft);
+        Label l2 = MakeLabel(cm.Card, t2, SF(9f, FontStyle.Regular), UiStyle.InkSoft, 0, 0, 100, 34, ContentAlignment.MiddleLeft);
+        ToggleSwitch s1 = new ToggleSwitch(), s2 = new ToggleSwitch();
+        cm.Card.Controls.Add(s1); cm.Card.Controls.Add(s2);
+        s1.CheckedChanged += delegate { if (!syncing) applyToggle(k1, s1.Checked, false); };
+        s2.CheckedChanged += delegate { if (!syncing) applyToggle(k2, s2.Checked, false); };
+        checks[k1] = s1; checks[k2] = s2;
+        tip.SetToolTip(l1, tip1); tip.SetToolTip(s1, tip1);
+        tip.SetToolTip(l2, tip2); tip.SetToolTip(s2, tip2);
+        cm.Rows.Add(delegate(int x, int y, int w)
+        {
+            if (w >= S(430))
+            {
+                int cw = (w - S(24)) / 2;
+                l1.SetBounds(x, y, cw - S(48), S(34)); s1.SetBounds(x + cw - S(40), y + S(6), S(40), S(22));
+                int x2 = x + cw + S(24);
+                l2.SetBounds(x2, y, cw - S(48), S(34)); s2.SetBounds(x2 + cw - S(40), y + S(6), S(40), S(22));
+                return S(34);
+            }
+            l1.SetBounds(x, y, w - S(48), S(34)); s1.SetBounds(x + w - S(40), y + S(6), S(40), S(22));
+            l2.SetBounds(x, y + S(38), w - S(48), S(34)); s2.SetBounds(x + w - S(40), y + S(44), S(40), S(22));
+            return S(72);
+        });
+    }
+
+    private sealed class SliderGroup
+    {
+        public Label Lbl, Val;
+        public NiceSlider Sld;
+    }
+
+    private SliderGroup MakeSliderGroup(Control parent, string key, string title, int min, int max, string unit, double div, Action<double> apply, string tipText)
+    {
+        SliderGroup sg = new SliderGroup();
+        sg.Lbl = MakeLabel(parent, title, SF(9f, FontStyle.Regular), UiStyle.Ink, 0, 0, 100, 26, ContentAlignment.MiddleLeft);
+        sg.Val = MakeLabel(parent, "", SF(8.5f, FontStyle.Bold), UiStyle.AccentText, 0, 0, 120, 26, ContentAlignment.MiddleRight);
+        NiceSlider s = new NiceSlider();
+        s.Minimum = min; s.Maximum = max;
+        parent.Controls.Add(s);
+        sg.Sld = s;
+        sliders[key] = s;
+        valLabels[key] = sg.Val;
+        s.ValueChanged += delegate
+        {
+            int sv = s.Value;
+            double dv = sv / div;
+            sg.Val.Text = (key == "bioSimHour" || key == "bioWakeHour" || key == "bioSleepHour") ? BioPet.FormatHour(dv) : FormatVal(dv, unit);
+            if (!syncing) { apply(dv); AfterAnyChange(); }
+        };
+        if (!string.IsNullOrEmpty(tipText))
+        {
+            tip.SetToolTip(sg.Lbl, tipText);
+            tip.SetToolTip(s, tipText);
+            tip.SetToolTip(sg.Val, tipText);
+        }
+        return sg;
+    }
+
+    private void PlaceSlider(SliderGroup sg, int x, int y, int w)
+    {
+        int vw = Math.Min(124, Math.Max(100, w / 3));
+        sg.Lbl.SetBounds(x, y, Math.Max(40, w - vw - 8), 26);
+        sg.Val.SetBounds(x + w - vw, y, vw, 26);
+        sg.Sld.SetBounds(x, y + 30, w, 26);
+    }
+
+    private void AddSliderTo(CardModel cm, string key, string title, int min, int max, string unit, double div, Action<double> apply, string tipText)
+    {
+        SliderGroup sg = MakeSliderGroup(cm.Card, key, title, min, max, unit, div, apply, tipText);
+        cm.Rows.Add(delegate(int x, int y, int w)
+        {
+            PlaceSlider(sg, x, y, w);
+            return S(56);
+        });
+    }
+
+    private void AddDualSliderTo(CardModel cm, string k1, string t1, int min1, int max1, string u1, double d1, Action<double> a1, string tip1,
+        string k2, string t2, int min2, int max2, string u2, double d2, Action<double> a2, string tip2)
+    {
+        SliderGroup g1 = MakeSliderGroup(cm.Card, k1, t1, min1, max1, u1, d1, a1, tip1);
+        SliderGroup g2 = MakeSliderGroup(cm.Card, k2, t2, min2, max2, u2, d2, a2, tip2);
+        cm.Rows.Add(delegate(int x, int y, int w)
+        {
+            if (w >= S(470))
+            {
+                int cw = (w - S(24)) / 2;
+                PlaceSlider(g1, x, y, cw);
+                PlaceSlider(g2, x + cw + S(24), y, w - cw - S(24));
+                return S(56);
+            }
+            PlaceSlider(g1, x, y, w);
+            PlaceSlider(g2, x, y + S(66), w);
+            return S(122);
+        });
+    }
+
+    private void AddDropdownRowTo(CardModel cm, string label, ModernDropdown dd)
+    {
+        Label l = MakeLabel(cm.Card, label, SF(9f, FontStyle.Regular), UiStyle.InkSoft, 0, 0, 200, 32, ContentAlignment.MiddleLeft);
+        cm.Rows.Add(delegate(int x, int y, int w)
+        {
+            int dw = Math.Min(w, S(240));
+            if (w >= S(380))
+            {
+                l.SetBounds(x, y, w - dw - S(14), S(32));
+                dd.SetBounds(x + w - dw, y, dw, S(32));
+                return S(32);
+            }
+            l.SetBounds(x, y, w, S(26));
+            dd.SetBounds(x, y + S(28), dw, S(32));
+            return S(60);
+        });
+    }
+
+    private void AddButtonsRowTo(CardModel cm, int btnH, params RoundButton[] btns)
+    {
+        foreach (RoundButton b in btns) cm.Card.Controls.Add(b);
+        cm.Rows.Add(delegate(int x, int y, int w)
+        {
+            int n = btns.Length;
+            int gap = S(12);
+            int bw = (w - gap * (n - 1)) / n;
+            for (int i = 0; i < n; i++)
+            {
+                int bx = (i == n - 1) ? x + i * (bw + gap) : x + i * (bw + gap);
+                int bwd = (i == n - 1) ? (x + w - bx) : bw;
+                btns[i].SetBounds(bx, y, bwd, S(btnH));
+            }
+            return S(btnH);
+        });
+    }
+
+    private void AddLabelButtonsRowTo(CardModel cm, string label, RoundButton b1, RoundButton b2)
+    {
+        Label l = MakeLabel(cm.Card, label, SF(9f, FontStyle.Regular), UiStyle.InkSoft, 0, 0, 160, 34, ContentAlignment.MiddleLeft);
+        cm.Card.Controls.Add(b1); cm.Card.Controls.Add(b2);
+        cm.Rows.Add(delegate(int x, int y, int w)
+        {
+            if (w >= S(420))
+            {
+                int lw = S(110);
+                int rem = w - lw - S(10);
+                int bw = (rem - S(10)) / 2;
+                l.SetBounds(x, y, lw, S(34));
+                b1.SetBounds(x + lw + S(10), y, bw, S(34));
+                b2.SetBounds(x + lw + S(20) + bw, y, x + w - (x + lw + S(20) + bw), S(34));
+                return S(34);
+            }
+            l.SetBounds(x, y, w, S(26));
+            int bw2 = (w - S(10)) / 2;
+            b1.SetBounds(x, y + S(30), bw2, S(34));
+            b2.SetBounds(x + bw2 + S(10), y + S(30), w - bw2 - S(10), S(34));
+            return S(64);
+        });
+    }
+
+    private sealed class TileSpec
+    {
+        public ModernCard Box;
+        public string Title, Sub, PreviewClip;
+        public bool HasToggle;
+        public string ToggleKey;
+    }
+
+    private void AddTileGridTo(CardModel cm, List<TileSpec> specs, bool classicStyle)
+    {
+        foreach (TileSpec ts in specs)
+        {
+            ts.Box = new ModernCard();
+            ts.Box.Title = "";
+            cm.Card.Controls.Add(ts.Box);
+            Label lt = MakeLabel(ts.Box, ts.Title, SF(9.5f, FontStyle.Bold), UiStyle.Ink, 0, 0, 100, 24, ContentAlignment.MiddleLeft);
+            Label ls = MakeLabel(ts.Box, ts.Sub, SF(8f, FontStyle.Regular), UiStyle.Muted, 0, 0, 100, 20, ContentAlignment.MiddleLeft);
+            ToggleSwitch tg = null;
+            if (ts.HasToggle)
+            {
+                tg = new ToggleSwitch();
+                ts.Box.Controls.Add(tg);
+                string tk = ts.ToggleKey;
+                tg.CheckedChanged += delegate { if (!syncing) applyToggle(tk, tg.Checked, false); };
+                checks[tk] = tg;
+            }
+            string clipKey = ts.PreviewClip;
+            RoundButton bp = MakeBtn(classicStyle ? "右侧预览" : "预览", false, UiStyle.TonalBg, false, delegate { SelectActionPreview(clipKey); }, "在右侧预览舞台循环播放");
+            RoundButton bd = MakeBtn("桌面演示", false, UiStyle.AccentSoft, true, delegate { app.RequestDesktopClipPublic(clipKey); }, "让桌面上的小猫立刻演一下");
+            ts.Box.Controls.Add(bp); ts.Box.Controls.Add(bd);
+            ts.Box.Tag = new object[] { lt, ls, tg, bp, bd };
+        }
+        cm.Rows.Add(delegate(int x, int y, int w)
+        {
+            int cols = (w >= S(590) && specs.Count > 4) ? 3 : ((w >= S(400) || specs.Count <= 4 && w >= S(340)) ? 2 : 1);
+            if (specs.Count <= 4 && w < S(340)) cols = 1;
+            int rows = (specs.Count + cols - 1) / cols;
+            int gap = S(14);
+            int tileH = S(112);
+            int tw = (w - gap * (cols - 1)) / cols;
+            for (int i = 0; i < specs.Count; i++)
+            {
+                int r = i / cols, c = i % cols;
+                TileSpec ts = specs[i];
+                int tx = x + c * (tw + gap);
+                int ty = y + r * (tileH + S(12));
+                ts.Box.SetBounds(tx, ty, tw, tileH);
+                object[] parts = (object[])ts.Box.Tag;
+                Label lt = (Label)parts[0];
+                Label ls = (Label)parts[1];
+                ToggleSwitch tg = (ToggleSwitch)parts[2];
+                RoundButton bp = (RoundButton)parts[3];
+                RoundButton bd = (RoundButton)parts[4];
+                int tp = S(12);
+                lt.SetBounds(tp, S(10), tw - 2 * tp - (tg != null ? S(44) : 0), S(24));
+                if (tg != null) tg.SetBounds(tw - tp - S(38), S(11), S(38), S(21));
+                ls.SetBounds(tp, S(34), tw - 2 * tp, S(20));
+                int bw = (tw - 2 * tp - S(10)) / 2;
+                bp.SetBounds(tp, S(68), bw, S(32));
+                bd.SetBounds(tw - tp - bw, S(68), bw, S(32));
+            }
+            return rows * tileH + (rows - 1) * S(12);
+        });
+    }
+
+    // ---------------- Header & Bottom ----------------
+    private void BuildHeader()
+    {
+        headerPanel = new Panel();
+        headerPanel.BackColor = UiStyle.WindowBg;
+        Controls.Add(headerPanel);
+
+        iconThumb = MakeCatThumb("white", 64);
+        ownedImages.Add(iconThumb);
+        PictureBox pic = new PictureBox();
+        pic.Image = iconThumb; pic.SizeMode = PictureBoxSizeMode.Zoom;
+        pic.BackColor = Color.Transparent;
+        pic.Tag = "headerIcon";
+        headerPanel.Controls.Add(pic);
+
+        lblHeaderTitle = MakeLabel(headerPanel, "Cat Cursor", SF(14f, FontStyle.Bold), UiStyle.Ink, 0, 0, 300, 32, ContentAlignment.MiddleLeft);
+        lblHeaderSub = MakeLabel(headerPanel, "实时生效 · 自动保存", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 300, 24, ContentAlignment.MiddleLeft);
+
+        btnGuideTop = MakeBtn("使用指南", false, UiStyle.AccentSoft, true, delegate { OpenGuide(CurrentPageGuideSection()); }, "查看快捷键、彩蛋与联动玩法完整指南");
+        btnGuideTop.Font = SF(9f, FontStyle.Bold);
+        btnGuideTop.Font = SF(9f, FontStyle.Bold);
+        headerPanel.Controls.Add(btnGuideTop);
+
+        navSeg = new SegmentedControl(new string[] { "手感", "外观", "动作习惯", "动作库", "毛线球", "拖拽", "电子宠物" });
+        navSeg.Font = SF(9f, FontStyle.Regular);
+        navSeg.SelectedIndexChanged += delegate { if (!syncing) SetPageIndex(navSeg.SelectedIndex); };
+        headerPanel.Controls.Add(navSeg);
+    }
+
+    private int CurrentPageGuideSection()
+    {
+        int idx = navSeg != null ? navSeg.SelectedIndex : 0;
+        switch (idx)
+        {
+            case 0: return 0;
+            case 1: return 4;
+            case 2: return 1;
+            case 3: return 1;
+            case 4: return 2;
+            case 5: return 3;
+            case 6: return 5;
+        }
+        return -1;
+    }
+
+    private void BuildBottomBar()
+    {
+        bottomBar = new Panel();
+        bottomBar.BackColor = UiStyle.WindowBg;
+        Controls.Add(bottomBar);
+        footerDivider = new Panel();
+        footerDivider.BackColor = UiStyle.Line;
+        bottomBar.Controls.Add(footerDivider);
+
+        lblFooterHint = MakeLabel(bottomBar, "改动立即生效 · 灵感来源 Bitan Paul", SF(8f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 28, ContentAlignment.MiddleLeft);
+        lblFooterCredit = MakeLabel(bottomBar, "", SF(8f, FontStyle.Regular), UiStyle.Muted, 0, 0, 10, 28, ContentAlignment.MiddleLeft);
+        lblFooterCredit.Visible = false;
+
+        btnReset = MakeBtn("恢复默认", false, UiStyle.TonalBg, false, delegate
+        {
+            DialogResult dr = MessageBox.Show("确定把所有参数恢复为默认设置吗？", "恢复默认", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+            if (dr == DialogResult.OK)
+            {
+                app.ResetAllToDefaults();
+                SyncFromApp();
+            }
+        }, "将所有滑块、开关与风格恢复默认");
+        btnDone = MakeBtn("完成", true, UiStyle.DarkBtn, false, delegate { Close(); }, "");
+        btnDone.Font = SF(9f, FontStyle.Bold);
+        bottomBar.Controls.Add(btnReset);
+        bottomBar.Controls.Add(btnDone);
+    }
+
+    private void BuildPages()
+    {
+        hostPanel = new Panel();
+        hostPanel.BackColor = UiStyle.WindowBg;
+        Controls.Add(hostPanel);
+
+        pages = new Panel[7];
+        pageModels = new PageModel[7];
+        for (int i = 0; i < 7; i++)
+        {
+            Panel p = new Panel();
+            p.BackColor = UiStyle.WindowBg;
+            p.AutoScroll = true;
+            p.AutoScrollMargin = new Size(0, S(20));
+            p.Visible = false;
+            p.Padding = new Padding(0);
+            hostPanel.Controls.Add(p);
+            pages[i] = p;
+            pageModels[i] = new PageModel();
+            pageModels[i].Panel = p;
+        }
+        BuildSpeedPage(pageModels[0]);
+        BuildLookPage(pageModels[1]);
+        BuildActionPage(pageModels[2]);
+        BuildFunActionPage(pageModels[3]);
+        BuildYarnPage(pageModels[4]);
+        BuildDragPage(pageModels[5]);
+        BuildBioPetPage(pageModels[6]);
+
+        pages[0].Visible = true;
+        navSeg.SelectedIndex = 0;
+    }
+
+    private void SetPageIndex(int idx)
+    {
+        if (pages == null || idx < 0 || idx >= pages.Length) return;
+        for (int i = 0; i < pages.Length; i++) pages[i].Visible = (i == idx);
+        if (navSeg != null && navSeg.SelectedIndex != idx)
+        {
+            syncing = true;
+            navSeg.SelectedIndex = idx;
+            syncing = false;
+        }
+        PerformFullRelayout();
+    }
+
+    // ---------------- Pages (concise <=10-char labels; details in Guide & tooltips) ----------------
+    private void BuildSpeedPage(PageModel pm)
+    {
+        CardModel c1 = NewCard("跟手手感", 0);
         double[,] vals = { { 560, 0.75, 1.7 }, { 1100, 1.0, 1.0 }, { 1750, 1.35, 0.75 } };
+        string[] pNames = { "慢速优雅", "默认手感", "疾风灵敏" };
+        RoundButton[] pBtns = new RoundButton[3];
         for (int i = 0; i < 3; i++)
         {
-            RoundButton b = new RoundButton();
-            b.Text = names[i]; b.Font = UiStyle.FSmall;
-            b.SetBounds(348 + i * 92, 13, 84, 28);
             int k = i;
-            b.Click += delegate
+            pBtns[i] = MakeBtn(pNames[i], i == 1, UiStyle.AccentSoft, false, delegate
             {
                 app.maxSpeedBase = vals[k, 0]; app.followGainScale = vals[k, 1]; app.smoothTauScale = vals[k, 2];
                 AfterAnyChange(); RefreshPresetSlidersUI();
-            };
-            cardA.Controls.Add(b);
+            }, "一键应用手感预设");
         }
+        AddButtonsRowTo(c1, 34, pBtns);
+        AddSliderTo(c1, "maxSpeed", "最大速度", 200, 2400, "px/s", 1, delegate(double v) { app.maxSpeedBase = v; }, "追赶鼠标的最高速度上限：调低更从容，调高更敏捷");
+        AddSliderTo(c1, "gainScale", "跟手灵敏度", 30, 250, "×", 100, delegate(double v) { app.followGainScale = v; }, "反应快慢：数值越大越紧贴鼠标，越小越松弛");
+        AddSliderTo(c1, "smoothTau", "加减速柔和", 50, 300, "×", 100, delegate(double v) { app.smoothTauScale = v; }, "加减速惯性：越大越顺滑不急冲，越小越干脆");
+        AddSliderTo(c1, "runSpeed", "奔跑触发", 250, 1200, "px/s", 1, delegate(double v) { app.runTriggerSpeed = v; }, "移动速度超过此值时，从走路切换为奔跑姿态");
+        AddFull(pm, c1);
 
-        AddSliderRow(cardA, "maxSpeed", "最大速度", "追赶鼠标的最高速度上限：调低更从容，调高更敏捷",
-            200, 2400, "px/s", 1, delegate(double v) { app.maxSpeedBase = v; }, 52);
-        AddSliderRow(cardA, "gainScale", "跟手灵敏度", "反应快慢：数值越大越紧贴鼠标，越小越松弛",
-            30, 250, "×", 100, delegate(double v) { app.followGainScale = v; }, 132);
-        AddSliderRow(cardA, "smoothTau", "起步刹车柔和度", "加减速惯性：越大越顺滑不急冲，越小越干脆",
-            50, 300, "×", 100, delegate(double v) { app.smoothTauScale = v; }, 212);
-        AddSliderRow(cardA, "runSpeed", "奔跑触发速度", "移动速度超过此值时，从走路切换为奔跑姿态",
-            250, 1200, "px/s", 1, delegate(double v) { app.runTriggerSpeed = v; }, 292);
-
-        ModernCard cardB = new ModernCard();
-        cardB.Title = "打字躲避";
-        cardB.SetBounds(0, 390, 648, 218);
-        p.Controls.Add(cardB);
-
-        AddToggleRow(cardB, "awayEnabled", "打字时躲到一边玩", "敲键盘时自动躲去屏幕底角玩，点鼠标或停打后回来", 50, true);
-        AddSliderRow(cardB, "awaySpeed", "打字躲避速度", "跑向屏幕底角的速度",
-            150, 900, "px/s", 1, delegate(double v) { app.awaySpeedBase = v; }, 110, 22, 290);
-        AddSliderRow(cardB, "awayReturnSec", "停打返回等待", "停打后自动跑回身边",
-            10, 80, "s", 10, delegate(double v) { app.awayReturnSec = v; }, 110, 336, 290);
+        CardModel c2 = NewCard("打字躲避", 0);
+        AddToggleTo(c2, "awayEnabled", "打字自动躲开", "敲键盘时自动躲去屏幕底角自娱自乐，点鼠标或停打一会儿后回来", true);
+        AddDualSliderTo(c2, "awaySpeed", "躲避速度", 150, 900, "px/s", 1, delegate(double v) { app.awaySpeedBase = v; }, "躲去屏幕底角时跑过去的速度",
+            "awayReturnSec", "返回等待", 10, 80, "s", 10, delegate(double v) { app.awayReturnSec = v; }, "停打后等待多少秒自动跑回鼠标身边");
+        AddFull(pm, c2);
     }
 
     private void RefreshPresetSlidersUI()
@@ -877,318 +1254,433 @@ internal class SettingsForm : Form
         SetSliderAndLabel("smoothTau", (int)Math.Round(app.smoothTauScale * 100), "×", 100);
     }
 
-    private void BuildLookPage(Panel p)
+    private void BuildLookPage(PageModel pm)
     {
-        p.AutoScroll = true;
-        p.AutoScrollMinSize = new Size(0, 786);
-        ModernCard card1 = new ModernCard();
-        card1.Title = "猫咪皮肤与大小";
-        card1.SetBounds(0, 0, 648, 266);
-        p.Controls.Add(card1);
-
+        CardModel c1 = NewCard("皮肤与大小", 4);
         string[] keys = { "white", "black", "orange" };
         string[] names = { "白猫", "黑猫", "橘猫" };
-        string[] descs = { "经典纯白", "酷黑圆润", "元气暖橘" };
+        string[] descs = { "清爽软萌", "酷黑反差", "暖橘治愈" };
         skinCards = new SkinCard[3];
         for (int i = 0; i < 3; i++)
         {
-            SkinCard c = new SkinCard(keys[i], names[i], descs[i], MakeCatThumb(keys[i], 120));
-            c.SetBounds(22 + i * 205, 50, 194, 78);
+            Image th = MakeCatThumb(keys[i], 64);
+            ownedImages.Add(th);
+            SkinCard sc = new SkinCard(keys[i], names[i], descs[i], th);
             string kk = keys[i];
-            c.CardClick += delegate { app.RequestCoatChangePublic(kk); AfterAnyChange(); RefreshControlsLight(); };
-            card1.Controls.Add(c);
-            skinCards[i] = c;
-        }
-
-        AddSliderRow(card1, "petSize", "小猫大小", "自由拖动滑块精细调节显示尺寸",
-            200, 520, "px", 1, delegate(double v) { app.SetPetCanvasPx((int)v); }, 136);
-
-        string[] plabels = { "迷你 300px", "推荐 380px", "原版 460px" };
-        int[] pvals = { 300, 380, 460 };
-        for (int i = 0; i < 3; i++)
-        {
-            RoundButton b = new RoundButton();
-            b.Text = plabels[i]; b.Font = UiStyle.FSmall;
-            b.SetBounds(22 + i * 132, 218, 120, 30);
-            int pv = pvals[i];
-            b.Click += delegate { app.SetPetCanvasPx(pv); SetSliderAndLabel("petSize", pv, "px", 1); AfterAnyChange(); };
-            card1.Controls.Add(b);
-        }
-        MakeLabel(card1, "200–520px 无级调节", UiStyle.FSmall, UiStyle.Muted, 424, 220, 202, 26, ContentAlignment.MiddleRight);
-
-        ModernCard card2 = new ModernCard();
-        card2.Title = "小圆点光标";
-        card2.SetBounds(0, 278, 648, 190);
-        p.Controls.Add(card2);
-
-        MakeLabel(card2, "启用小圆点光标（替换默认箭头）", UiStyle.FH, UiStyle.Ink, 22, 46, 500, 28, ContentAlignment.MiddleLeft);
-        ToggleSwitch tDot = new ToggleSwitch();
-        tDot.SetBounds(586, 49, 40, 22);
-        tDot.CheckedChanged += delegate { if (!syncing) applyToggle("dotEnabled", tDot.Checked, true); };
-        card2.Controls.Add(tDot);
-        checks["dotEnabled"] = tDot;
-
-        MakeLabel(card2, "圆点颜色", UiStyle.FBody, UiStyle.InkSoft, 22, 80, 98, 30, ContentAlignment.MiddleLeft);
-        colorSwatches = new Button[swatchColors.Length];
-        for (int i = 0; i < swatchColors.Length; i++)
-        {
-            Button b = new Button();
-            b.FlatStyle = FlatStyle.Flat;
-            b.BackColor = swatchColors[i];
-            b.TabStop = false;
-            b.SetBounds(128 + i * 40, 81, 28, 28);
-            Color cc = swatchColors[i];
-            b.Click += delegate { app.dotColorHex = ColorTranslator.ToHtml(cc).ToUpperInvariant(); app.ApplyDotStyleToCursor(); AfterAnyChange(); RefreshControlsLight(); };
-            card2.Controls.Add(b);
-            colorSwatches[i] = b;
-        }
-        RoundButton bCustomColor = new RoundButton();
-        bCustomColor.Text = "自定义…"; bCustomColor.Font = UiStyle.FSmall;
-        bCustomColor.SetBounds(374, 79, 104, 32);
-        bCustomColor.Click += delegate
-        {
-            using (ColorDialog cd = new ColorDialog())
+            sc.CardClick += delegate
             {
-                try { cd.Color = ColorTranslator.FromHtml(app.dotColorHex); } catch { }
-                if (cd.ShowDialog(this) == DialogResult.OK)
-                {
-                    app.dotColorHex = ColorTranslator.ToHtml(cd.Color).ToUpperInvariant();
-                    app.ApplyDotStyleToCursor(); AfterAnyChange(); RefreshControlsLight();
-                }
-            }
-        };
-        card2.Controls.Add(bCustomColor);
-
-        MakeLabel(card2, "圆点大小", UiStyle.FBody, UiStyle.InkSoft, 22, 116, 120, 26, ContentAlignment.MiddleLeft);
-        Label vds = MakeLabel(card2, "", UiStyle.FVal, UiStyle.AccentText, 420, 116, 206, 26, ContentAlignment.MiddleRight);
-        valLabels["dotSize"] = vds;
-        NiceSlider sds = new NiceSlider();
-        sds.Minimum = 10; sds.Maximum = 28;
-        sds.SetBounds(22, 144, 604, 26);
-        sds.ValueChanged += delegate
+                app.RequestCoatChangePublic(kk);
+                AfterAnyChange();
+                RefreshControlsLight();
+            };
+            tip.SetToolTip(sc, app.portalEnabled ? "从传送门换新猫替换（开启彩蛋）" : "直接切换皮肤颜色");
+            c1.Card.Controls.Add(sc);
+            skinCards[i] = sc;
+        }
+        c1.Rows.Add(delegate(int x, int y, int w)
         {
-            double r = sds.Value / 100.0;
-            vds.Text = "基准比例 " + r.ToString("0.00");
-            if (!syncing) { app.dotSizeRatio = r; app.ApplyDotStyleToCursor(); AfterAnyChange(); }
-        };
-        card2.Controls.Add(sds);
-        sliders["dotSize"] = sds;
+            int gap = S(12);
+            int cw = (w - 2 * gap) / 3;
+            for (int i = 0; i < 3; i++) skinCards[i].SetBounds(x + i * (cw + gap), y, cw, S(80));
+            return S(80);
+        });
+        AddSliderTo(c1, "petSize", "小猫大小", 200, 520, "px", 1, delegate(double v) { app.SetPetCanvasPx((int)v); }, "自由拖动滑块精细调节小猫显示尺寸");
+        RoundButton p1 = MakeBtn("迷你 300", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(300); SetSliderAndLabel("petSize", 300, "px", 1); AfterAnyChange(); }, "300 px 小巧尺寸");
+        RoundButton p2 = MakeBtn("推荐 380", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(380); SetSliderAndLabel("petSize", 380, "px", 1); AfterAnyChange(); }, "380 px 推荐尺寸");
+        RoundButton p3 = MakeBtn("原版 460", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(460); SetSliderAndLabel("petSize", 460, "px", 1); AfterAnyChange(); }, "460 px 原版展示尺寸");
+        AddButtonsRowTo(c1, 34, p1, p2, p3);
+        AddFull(pm, c1);
 
-        ModernCard card3 = new ModernCard();
-        card3.Title = "桌面与系统";
-        card3.SetBounds(0, 480, 648, 128);
-        p.Controls.Add(card3);
-
-        MakeLabel(card3, "显示桌面小猫（Ctrl+Alt+C）", UiStyle.FBody, UiStyle.InkSoft, 22, 46, 480, 26, ContentAlignment.MiddleLeft);
-        ToggleSwitch tVis = new ToggleSwitch();
-        tVis.SetBounds(586, 49, 40, 22);
-        tVis.CheckedChanged += delegate { if (!syncing) applyToggle("catVisible", tVis.Checked, true); };
-        card3.Controls.Add(tVis);
-        checks["catVisible"] = tVis;
-        MakeDivider(card3, 22, 78, 604);
-        MakeLabel(card3, "开机自动启动", UiStyle.FBody, UiStyle.InkSoft, 22, 86, 480, 26, ContentAlignment.MiddleLeft);
-        ToggleSwitch tAuto = new ToggleSwitch();
-        tAuto.SetBounds(586, 89, 40, 22);
-        tAuto.CheckedChanged += delegate { if (!syncing) applyToggle("autoStart", tAuto.Checked, false); };
-        card3.Controls.Add(tAuto);
-        checks["autoStart"] = tAuto;
-
-        ModernCard card4 = new ModernCard();
-        card4.Title = "传送门换肤彩蛋";
-        card4.SetBounds(0, 620, 648, 150);
-        p.Controls.Add(card4);
-
-        MakeLabel(card4, "换皮肤时从传送门走出新猫（双猫打架彩蛋）", UiStyle.FBody, UiStyle.InkSoft, 22, 44, 480, 26, ContentAlignment.MiddleLeft);
-        ToggleSwitch tPort = new ToggleSwitch();
-        tPort.SetBounds(586, 47, 40, 22);
-        tPort.CheckedChanged += delegate { if (!syncing) applyToggle("portalEnabled", tPort.Checked, true); };
-        card4.Controls.Add(tPort);
-        checks["portalEnabled"] = tPort;
-        MakeDivider(card4, 22, 76, 604);
-        MakeLabel(card4, "彩蛋音效（“老吴老吴老吴”与传送门）", UiStyle.FBody, UiStyle.InkSoft, 22, 88, 480, 26, ContentAlignment.MiddleLeft);
-        ToggleSwitch tPortSnd = new ToggleSwitch();
-        tPortSnd.SetBounds(586, 91, 40, 22);
-        tPortSnd.CheckedChanged += delegate { if (!syncing) applyToggle("portalSound", tPortSnd.Checked, true); };
-        card4.Controls.Add(tPortSnd);
-        checks["portalSound"] = tPortSnd;
-        MakeLabel(card4, "关闭后恢复原版立即换肤", UiStyle.FSmall, UiStyle.Muted, 22, 120, 360, 24, ContentAlignment.MiddleLeft);
-        RoundButton bDemoPortal = new RoundButton();
-        bDemoPortal.Text = "演示换肤彩蛋"; bDemoPortal.Font = UiStyle.FSmall; bDemoPortal.PrimaryStyle = true;
-        bDemoPortal.SetBounds(432, 112, 194, 32);
-        bDemoPortal.Click += delegate
+        CardModel c2 = NewCard("传送门换肤彩蛋", 4);
+        AddToggleTo(c2, "portalEnabled", "传送门出场", "换肤时从传送门走出新猫，与旧猫打架后再离开", false);
+        AddToggleTo(c2, "portalSound", "老吴音效", "播放“老吴老吴老吴”猫叫对骂与传送门音效", false);
+        RoundButton bDemoPortal = MakeBtn("演示换肤彩蛋", true, UiStyle.Accent, true, delegate
         {
             string next = app.coat == "white" ? "orange" : (app.coat == "orange" ? "black" : "white");
             app.RequestCoatChangePublic(next);
-            AfterAnyChange();
-        };
-        card4.Controls.Add(bDemoPortal);
+        }, "在桌面上立刻演示一场完整的传送门换肤彩蛋");
+        RoundButton bBark = MakeBtn("试听老吴", false, UiStyle.TonalBg, false, delegate { app.PlayLaowuPreviewPublic(); }, "单独试听一声素材猫叫（不影响桌面小猫）");
+        AddButtonsRowTo(c2, 36, bDemoPortal, bBark);
+        AddFull(pm, c2);
+
+        CardModel c3 = NewCard("小圆点光标", 0);
+        AddToggleTo(c3, "dotEnabled", "小圆点光标", "用柔和的小白圆点替换系统默认箭头，退出自动还原", false);
+        ColorSwatch[] sw = new ColorSwatch[swatchColors.Length];
+        for (int i = 0; i < swatchColors.Length; i++)
+        {
+            ColorSwatch b = new ColorSwatch(swatchColors[i]);
+            Color cc = swatchColors[i];
+            b.Click += delegate
+            {
+                app.dotColorHex = ColorTranslator.ToHtml(cc).ToUpperInvariant();
+                app.ApplyDotStyleToCursor();
+                AfterAnyChange(); RefreshControlsLight();
+            };
+            tip.SetToolTip(b, "把光标圆点设为这个颜色");
+            c3.Card.Controls.Add(b);
+            sw[i] = b;
+        }
+        colorSwatches = sw;
+        RoundButton bCustom = MakeBtn("自定义…", false, UiStyle.TonalBg, false, delegate
+        {
+            using (ColorDialog cd = new ColorDialog())
+            {
+                try { cd.Color = ColorTranslator.FromHtml(app.dotColorHex); } catch { cd.Color = Color.White; }
+                if (cd.ShowDialog(this) == DialogResult.OK)
+                {
+                    app.dotColorHex = ColorTranslator.ToHtml(cd.Color).ToUpperInvariant();
+                    app.ApplyDotStyleToCursor();
+                    AfterAnyChange(); RefreshControlsLight();
+                }
+            }
+        }, "任选小圆点光标的颜色");
+        c3.Card.Controls.Add(bCustom);
+        c3.Rows.Add(delegate(int x, int y, int w)
+        {
+            int d = 28, gap = 12, customW = 88;
+            int totalNeed = 6 * (d + gap) - gap + 12 + customW;
+            if (w >= totalNeed)
+            {
+                int rowStart = x + w - totalNeed;
+                for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(rowStart + i * (d + gap), y + 2, d, d);
+                bCustom.SetBounds(rowStart + 6 * (d + gap) - gap + 12, y, customW, 32);
+                return 34;
+            }
+            for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(x + i * (d + gap), y + 2, d, d);
+            bCustom.SetBounds(x, y + 34, customW, 32);
+            return 68;
+        });
+        NiceSlider ds = new NiceSlider();
+        ds.Minimum = 10; ds.Maximum = 28;
+        cmRegisterDotSize(c3, ds);
+        AddFull(pm, c3);
+
+        CardModel c4 = NewCard("桌面显示", 0);
+        AddTogglePairTo(c4, "catVisible", "桌面显示小猫", "临时隐藏桌面上的小猫，托盘可恢复", "autoStart", "开机自启", "登录 Windows 后自动启动小猫");
+        AddFull(pm, c4);
     }
 
-    private void BuildActionPage(Panel p)
+    private void cmRegisterDotSize(CardModel c3, NiceSlider ds)
     {
-        ModernCard card1 = new ModernCard();
-        card1.Title = "动作节奏与待机习惯";
-        card1.SetBounds(0, 0, 648, 350);
-        p.Controls.Add(card1);
+        Label lbl = MakeLabel(c3.Card, "圆点大小", SF(9f, FontStyle.Regular), UiStyle.Ink, 0, 0, 100, 26, ContentAlignment.MiddleLeft);
+        Label vds = MakeLabel(c3.Card, "", SF(8.5f, FontStyle.Bold), UiStyle.AccentText, 0, 0, 120, 26, ContentAlignment.MiddleRight);
+        c3.Card.Controls.Add(ds);
+        sliders["dotSize"] = ds;
+        valLabels["dotSize"] = vds;
+        ds.ValueChanged += delegate
+        {
+            double r = ds.Value / 100.0;
+            vds.Text = "基准比例 " + r.ToString("0.00");
+            if (!syncing) { app.dotSizeRatio = r; app.ApplyDotStyleToCursor(); AfterAnyChange(); }
+        };
+        tip.SetToolTip(lbl, "小圆点光标相对屏幕尺寸的基准比例");
+        c3.Rows.Add(delegate(int x, int y, int w)
+        {
+            int vw = Math.Min(140, Math.Max(120, w / 2));
+            lbl.SetBounds(x, y, Math.Max(60, w - vw - 8), 26);
+            vds.SetBounds(x + w - vw, y, vw, 26);
+            ds.SetBounds(x, y + 30, w, 26);
+            return 56;
+        });
+    }
 
-        AddSliderRow(card1, "animSpeed", "动作播放速度倍率", "控制拍爪、喵叫、呼吸快慢（走路跑步步频随速度变化）",
-            50, 200, "×", 100, delegate(double v) { app.animSpeedScale = v; }, 50);
-        AddSliderRow(card1, "idleToSit", "待机后坐下等待", "鼠标长时间不动时过渡到坐下的等待秒数",
-            20, 200, "秒", 10, delegate(double v) { app.idleToSitSec = v; }, 122);
-        AddSliderRow(card1, "sitToLie", "坐下后躺下等待", "坐下后多久躺下放松（开启打瞌睡后接着睡）",
-            30, 300, "秒", 10, delegate(double v) { app.sitToLieSec = v; }, 194);
-        AddSliderRow(card1, "trickSec", "随机卖萌间隔", "空闲时偶尔伸懒腰或喵一声的时间间隔",
-            10, 90, "秒", 1, delegate(double v) { app.randomTrickSec = v; }, 266);
+    private void BuildActionPage(PageModel pm)
+    {
+        CardModel c1 = NewCard("动作节奏与待机", 1);
+        AddSliderTo(c1, "animSpeed", "动作速度", 50, 200, "×", 100, delegate(double v) { app.animSpeedScale = v; }, "控制拍爪、喵叫、呼吸快慢（走路跑步步频随速度变化）");
+        AddDualSliderTo(c1, "idleToSit", "待机坐下", 20, 200, "秒", 10, delegate(double v) { app.idleToSitSec = v; }, "鼠标长时间不动时过渡到坐下的等待秒数",
+            "sitToLie", "坐下躺下", 30, 300, "秒", 10, delegate(double v) { app.sitToLieSec = v; }, "坐下后多久躺下放松（开启打瞌睡后接着睡）");
+        AddSliderTo(c1, "trickSec", "卖萌间隔", 10, 90, "秒", 1, delegate(double v) { app.randomTrickSec = v; }, "空闲时偶尔伸懒腰或喵一声的时间间隔");
+        AddFull(pm, c1);
 
-        ModernCard card2 = new ModernCard();
-        card2.Title = "点击互动与随机小动作";
-        card2.SetBounds(0, 362, 648, 246);
-        p.Controls.Add(card2);
-
-        AddToggleRow(card2, "clickPaw", "鼠标点击时拍爪", "", 46, true);
-
-        MakeLabel(card2, "左键点击动作", UiStyle.FBody, UiStyle.InkSoft, 22, 84, 260, 30, ContentAlignment.MiddleLeft);
+        CardModel c2 = NewCard("点击与随机小动作", 1);
+        AddToggleTo(c2, "clickPaw", "点击拍爪", "鼠标左键或右键点击时，小猫朝光标方向拍爪回应", false);
         cbLeftMode = new ModernDropdown();
-        cbLeftMode.Items.AddRange(new string[] { "左右爪交替（默认）", "固定拍左爪", "固定拍右爪", "双爪一起拍" });
-        cbLeftMode.SetBounds(396, 82, 230, 32);
+        cbLeftMode.Items.AddRange(new string[] { "左右交替", "固定左爪", "固定右爪", "双爪同拍" });
         cbLeftMode.SelectedIndexChanged += delegate
         {
             if (!syncing && cbLeftMode.SelectedIndex >= 0) { app.leftClickMode = cbLeftMode.SelectedIndex; AfterAnyChange(); }
         };
-        card2.Controls.Add(cbLeftMode);
-
-        MakeDivider(card2, 22, 124, 604);
-
-        AddHalfToggle(card2, "randomTrick", "空闲随机卖萌", 22, 134);
-        AddHalfToggle(card2, "sleepEnabled", "允许打瞌睡", 326, 134);
-        AddHalfToggle(card2, "trickStretch", "允许伸懒腰", 22, 170);
-        AddHalfToggle(card2, "trickMeow", "允许喵叫", 326, 170);
-
-        MakeLabel(card2, "右侧预览舞台点击动作胶囊即可试看，倍率改动立即变速。", UiStyle.FSmall, UiStyle.Muted, 22, 204, 604, 24, ContentAlignment.MiddleLeft);
+        c2.Card.Controls.Add(cbLeftMode);
+        AddDropdownRowTo(c2, "左键动作", cbLeftMode);
+        AddTogglePairTo(c2, "randomTrick", "随机卖萌", "空闲时按随机间隔做小动作", "sleepEnabled", "打瞌睡", "躺下后允许闭眼打瞌睡");
+        AddTogglePairTo(c2, "trickStretch", "允许伸懒腰", "空闲卖萌池包含伸懒腰动作", "trickMeow", "允许喵叫", "空闲卖萌池包含张嘴喵叫");
+        AddFull(pm, c2);
     }
 
-
-
-    private void BuildBioPetPage(Panel p)
+    private void BuildFunActionPage(PageModel pm)
     {
-        p.AutoScroll = true;
-        p.AutoScrollMinSize = new Size(0, 786);
+        CardModel c1 = NewCard("经典萌宠动作", 1);
+        List<TileSpec> classic = new List<TileSpec>();
+        classic.Add(new TileSpec { Title = "地上打滚", Sub = "仰躺蹬爪", PreviewClip = "roll", HasToggle = false });
+        classic.Add(new TileSpec { Title = "翻肚摸肚", Sub = "踩奶呼噜", PreviewClip = "bellyRub", HasToggle = false });
+        classic.Add(new TileSpec { Title = "坐着甩尾", Sub = "翘尾轻摆", PreviewClip = "tailWag", HasToggle = false });
+        classic.Add(new TileSpec { Title = "低头干饭", Sub = "吃粮埋脸", PreviewClip = "eat", HasToggle = false });
+        AddTileGridTo(c1, classic, true);
+        AddFull(pm, c1);
 
-        ModernCard card1 = new ModernCard();
-        card1.Title = "生物钟作息";
-        card1.SetBounds(0, 0, 622, 226);
-        p.Controls.Add(card1);
+        CardModel cNew = NewCard("萌宠动作库", 1);
+        List<TileSpec> news = new List<TileSpec>();
+        news.Add(new TileSpec { Title = "挠挠头", Sub = "前后爪可切", PreviewClip = "scratchFront", HasToggle = true, ToggleKey = "trickScratch" });
+        news.Add(new TileSpec { Title = "远跳找你", Sub = "蓄力飞扑", PreviewClip = "leap", HasToggle = true, ToggleKey = "trickLeap" });
+        news.Add(new TileSpec { Title = "咕噜转圈", Sub = "开心转圈", PreviewClip = "purr360", HasToggle = true, ToggleKey = "trickPurr" });
+        news.Add(new TileSpec { Title = "扭屁股", Sub = "扭胯扑球", PreviewClip = "pounce", HasToggle = true, ToggleKey = "trickPounce" });
+        news.Add(new TileSpec { Title = "舔爪洗脸", Sub = "饭后理毛", PreviewClip = "faceWash", HasToggle = true, ToggleKey = "trickFaceWash" });
+        news.Add(new TileSpec { Title = "面包猫", Sub = "久静揣手", PreviewClip = "loaf", HasToggle = true, ToggleKey = "trickLoaf" });
+        news.Add(new TileSpec { Title = "转晕摔倒", Sub = "原版眩晕", PreviewClip = "spinFall", HasToggle = true, ToggleKey = "trickSpin" });
+        news.Add(new TileSpec { Title = "哈欠懒腰", Sub = "睡醒舒展", PreviewClip = "yawnStretch", HasToggle = true, ToggleKey = "trickYawn" });
+        news.Add(new TileSpec { Title = "兔子蹬", Sub = "抱球连蹬", PreviewClip = "bunnyKick", HasToggle = true, ToggleKey = "trickBunny" });
+        AddTileGridTo(cNew, news, false);
 
-        MakeLabel(card1, "界面风格", UiStyle.FSmall, UiStyle.Muted, 328, 15, 80, 26, ContentAlignment.MiddleLeft);
-        btnPetStyleApple = new RoundButton();
-        btnPetStyleApple.Text = "苹果高级风"; btnPetStyleApple.Font = UiStyle.FSmall; btnPetStyleApple.PillShape = true;
-        btnPetStyleApple.SetBounds(414, 15, 96, 26);
-        btnPetStyleApple.Click += delegate { SetPetUiStyle(1); };
-        card1.Controls.Add(btnPetStyleApple);
-        btnPetStyleClassic = new RoundButton();
-        btnPetStyleClassic.Text = "经典游戏风"; btnPetStyleClassic.Font = UiStyle.FSmall; btnPetStyleClassic.PillShape = true;
-        btnPetStyleClassic.SetBounds(516, 15, 96, 26);
-        btnPetStyleClassic.Click += delegate { SetPetUiStyle(0); };
-        card1.Controls.Add(btnPetStyleClassic);
+        Label lScr = MakeLabel(cNew.Card, "挠头方式", SF(9f, FontStyle.Regular), UiStyle.InkSoft, 0, 0, 120, 32, ContentAlignment.MiddleLeft);
+        segScratchMode = new SegmentedControl(new string[] { "随机", "前爪", "后爪" });
+        segScratchMode.Font = SF(9f, FontStyle.Regular);
+        segScratchMode.SelectedIndexChanged += delegate
+        {
+            if (!syncing) { app.scratchMode = segScratchMode.SelectedIndex; AfterAnyChange(); }
+        };
+        cNew.Card.Controls.Add(segScratchMode);
+        tip.SetToolTip(lScr, "挠头用前爪还是后爪：真猫两种都会，推荐随机");
+        tip.SetToolTip(segScratchMode, "真猫挠头前后爪都有：可选随机交替、只用前爪或只用后爪");
+        cNew.Rows.Add(delegate(int x, int y, int w)
+        {
+            int segW = Math.Min(240, Math.Max(170, w / 2));
+            if (w - segW - 14 >= 84)
+            {
+                lScr.SetBounds(x, y, w - segW - 14, 32);
+                segScratchMode.SetBounds(x + w - segW, y, segW, 32);
+                return 32;
+            }
+            lScr.SetBounds(x, y, w, 26);
+            segScratchMode.SetBounds(x, y + 28, Math.Min(w, 250), 32);
+            return 60;
+        });
+        AddFull(pm, cNew);
 
-        AddToggleRow(card1, "bioEnabled", "开启生物钟作息", "按电脑时间自动吃饭、午睡、夜间睡觉；大幅移动鼠标会自然唤醒小猫", 42, true, 622);
-        MakeLabel(card1, "作息时段预设", UiStyle.FBody, UiStyle.InkSoft, 22, 98, 240, 30, ContentAlignment.MiddleLeft);
+        CardModel c2 = NewCard("随机池与触发参数", 1);
+        AddTogglePairTo(c2, "trickRoll", "随机打滚", "空闲随机卖萌池包含打滚", "trickTail", "随机甩尾", "空闲随机卖萌池包含甩尾巴");
+        AddTogglePairTo(c2, "trickBelly", "随机摸肚", "空闲随机卖萌池包含翻肚摸肚", "trickEat", "随机干饭", "空闲随机卖萌池包含低头干饭");
+        AddSliderTo(c2, "trickAmp", "趣味倍率", 40, 200, "×", 100, delegate(double v) { app.trickAmpScale = v; }, "调节趣味卖萌动作的播放快慢（1.0× 原速）");
+        AddDualSliderTo(c2, "leapMinDist", "远跳距离", 250, 1000, "px", 1, delegate(double v) { app.leapMinDist = v; }, "小猫离鼠标超过这个距离才可能起跳找你",
+            "leapProb", "远跳概率", 0, 100, "%", 1, delegate(double v) { app.leapProb = v / 100.0; }, "每次达到远跳距离条件时，实际触发远跳的概率");
+        AddSliderTo(c2, "loafStillSec", "面包猫等待", 6, 30, "秒", 1, delegate(double v) { app.loafStillSec = v; }, "鼠标静止且小猫坐着超过此时长就揣手变面包猫");
+        AddFull(pm, c2);
+    }
+
+    private void BuildYarnPage(PageModel pm)
+    {
+        CardModel c1 = NewCard("快捷键与拍球节奏", 2);
+        AddToggleTo(c1, "circleEnabled", "放球快捷键", "开启后按住 Ctrl+Shift 点左键即可在当前位置放毛线球", false);
+        AddSliderTo(c1, "yarnTempo", "拍球节奏", 50, 200, "×", 100, delegate(double v) { app.yarnTempoScale = v; }, "小于 1 拍得更勤快，大于 1 更悠闲");
+        RoundButton bSummon = MakeBtn("身边放球", false, UiStyle.AccentSoft, true, delegate
+        {
+            double gx = app.GetCatScreenGroundX(), gy = app.GetCatScreenGroundY();
+            app.EnterYarnModePublic(gx + 60, gy + 15);
+        }, "在小猫身边立刻放一个毛线球");
+        RoundButton bRecall = MakeBtn("收回毛线球", false, UiStyle.TonalBg, false, delegate { app.ExitYarnModePublic(true); }, "收回毛线球并恢复跟手");
+        AddButtonsRowTo(c1, 36, bSummon, bRecall);
+        AddFull(pm, c1);
+
+        CardModel c2 = NewCard("一句话速览", 2);
+        AddInfoGridTo(c2, new string[,] {
+            { "指哪停哪", "点哪球落哪" },
+            { "点猫不收球", "点毛线球才收回" },
+            { "多屏适配", "支持不同缩放" },
+            { "打开完整指南", "快捷键与细节说明 ›" }
+        }, delegate(int idx)
+        {
+            OpenGuide(2);
+        });
+        AddFull(pm, c2);
+    }
+
+    private void AddInfoGridTo(CardModel cm, string[,] items, Action<int> onFourthClick)
+    {
+        Panel[] boxes = new Panel[items.GetLength(0)];
+        Label[] lts = new Label[boxes.Length];
+        Label[] lss = new Label[boxes.Length];
+        for (int i = 0; i < boxes.Length; i++)
+        {
+            ModernCard b = new ModernCard();
+            b.Title = "";
+            cm.Card.Controls.Add(b);
+            Label t = MakeLabel(b, items[i, 0], SF(9.5f, FontStyle.Bold), i == 3 ? UiStyle.AccentText : UiStyle.Ink, 0, 0, 100, 24, ContentAlignment.MiddleLeft);
+            Label s = MakeLabel(b, items[i, 1], SF(8f, FontStyle.Regular), UiStyle.Muted, 0, 0, 100, 22, ContentAlignment.MiddleLeft);
+            if (i == 3)
+            {
+                b.Cursor = Cursors.Hand; t.Cursor = Cursors.Hand; s.Cursor = Cursors.Hand;
+                int idx = i;
+                EventHandler eh = delegate { onFourthClick(idx); };
+                b.Click += eh; t.Click += eh; s.Click += eh;
+            }
+            boxes[i] = b; lts[i] = t; lss[i] = s;
+        }
+        cm.Rows.Add(delegate(int x, int y, int w)
+        {
+            int cols = w >= S(440) ? 2 : 1;
+            int rows = (boxes.Length + cols - 1) / cols;
+            int gap = S(14), bh = S(76);
+            int bw = (w - gap * (cols - 1)) / cols;
+            for (int i = 0; i < boxes.Length; i++)
+            {
+                int r = i / cols, c = i % cols;
+                int bx = x + c * (bw + gap), by = y + r * (bh + S(12));
+                boxes[i].SetBounds(bx, by, bw, bh);
+                lts[i].SetBounds(S(16), S(12), bw - S(32), S(26));
+                lss[i].SetBounds(S(16), S(40), bw - S(32), S(24));
+            }
+            return rows * bh + (rows - 1) * S(12);
+        });
+    }
+
+    private void BuildDragPage(PageModel pm)
+    {
+        CardModel c1 = NewCard("抓起与松手", 3);
+        AddToggleTo(c1, "dragEnabled", "按住猫头拖拽", "鼠标移到小猫头上按住左键即可拎起拖拽；轻点一下头会喵一声", true);
+        AddToggleTo(c1, "dragHintCursor", "悬停手型提示", "鼠标移到小猫头上变成手型提示可拎起（不画虚线圆圈）", true);
+        cbDragRelease = new ModernDropdown();
+        cbDragRelease.Items.AddRange(new string[] { "歇一会儿再追鼠标", "立即追上鼠标", "原地留守" });
+        cbDragRelease.SelectedIndexChanged += delegate
+        {
+            if (!syncing && cbDragRelease.SelectedIndex >= 0) { app.dragReleaseMode = cbDragRelease.SelectedIndex; AfterAnyChange(); }
+        };
+        c1.Card.Controls.Add(cbDragRelease);
+        AddDropdownRowTo(c1, "松手后行为", cbDragRelease);
+        AddDualSliderTo(c1, "dragSwingScale", "摇晃幅度", 30, 200, "×", 100, delegate(double v) { app.dragSwingScale = v; }, "拖动时小猫随速度甩动摆动的幅度倍率",
+            "dragHoldSec", "停留时间", 5, 80, "s", 10, delegate(double v) { app.dragHoldSec = v; }, "选择「歇一会儿再追鼠标」时原地停留的秒数");
+        AddFull(pm, c1);
+
+        CardModel c2 = NewCard("马上体验", 3);
+        RoundButton bDemo = MakeBtn("桌面拎起演示", false, UiStyle.AccentSoft, true, delegate { app.StartDragDemoPublic(); }, "在桌面上自动演示把小猫拎起来晃一晃再放下");
+        RoundButton bStageDemo = MakeBtn("舞台里拖一拖", false, UiStyle.TonalBg, false, delegate { SetPreviewMode(3); }, "切换到右侧拖拽预览舞台，用鼠标按住猫头拖动");
+        AddButtonsRowTo(c2, 38, bDemo, bStageDemo);
+        Label lHint = MakeLabel(c2.Card, "Ctrl+Shift 优先放球", SF(8f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 24, ContentAlignment.MiddleLeft);
+        tip.SetToolTip(lHint, "按住 Ctrl+Shift 再点左键仍然优先放毛线球，不会触发抓猫。");
+        c2.Rows.Add(delegate(int x, int y, int w)
+        {
+            lHint.SetBounds(x, y, w, S(26));
+            return S(26);
+        });
+        AddFull(pm, c2);
+    }
+
+    private void BuildBioPetPage(PageModel pm)
+    {
+        CardModel c1 = NewCard("生物钟作息", 5);
+        btnPetStyleApple = MakeBtn("苹果高级风", true, UiStyle.Accent, true, delegate { SetPetUiStyle(1); }, "毛玻璃质感、柔和状态牌（宠物 HUD 风格切换）");
+        btnPetStyleClassic = MakeBtn("经典游戏风", false, UiStyle.TonalBg, false, delegate { SetPetUiStyle(0); }, "复古像素游戏机质感状态牌");
+        AddLabelButtonsRowTo(c1, "界面风格", btnPetStyleApple, btnPetStyleClassic);
+
+        AddToggleTo(c1, "bioEnabled", "生物钟作息", "读取电脑系统时间：到点起床、三餐、午睡、熬夜犯困", true);
+
         cbBioPreset = new ModernDropdown();
-        cbBioPreset.Items.AddRange(new string[] { "标准作息 07:00–23:00", "夜猫子 10:00–次日02:00", "自定义时间" });
-        cbBioPreset.SetBounds(342, 96, 258, 32);
+        cbBioPreset.Items.AddRange(new string[] { "标准 07–23 点", "夜猫 10–02 点", "自定义时间" });
         cbBioPreset.SelectedIndexChanged += delegate
         {
-            if (syncing || cbBioPreset.SelectedIndex < 0) return;
-            app.bioPreset = cbBioPreset.SelectedIndex;
-            if (app.bioPreset == 0 || app.bioPreset == 1)
+            if (!syncing && cbBioPreset.SelectedIndex >= 0)
             {
-                int wk, sl;
-                BioPet.GetPreset(app.bioPreset, out wk, out sl);
-                app.bioWakeHour = wk; app.bioSleepHour = sl;
+                app.bioPreset = cbBioPreset.SelectedIndex;
+                if (app.bioPreset != 2)
+                {
+                    int wk, sl;
+                    BioPet.GetPreset(app.bioPreset, out wk, out sl);
+                    app.bioWakeHour = wk; app.bioSleepHour = sl;
+                }
+                AfterAnyChange();
+                SyncFromApp();
             }
-            AfterAnyChange(); SyncFromApp();
-            RefreshPetStatsOnly();
         };
-        card1.Controls.Add(cbBioPreset);
+        c1.Card.Controls.Add(cbBioPreset);
+        AddDropdownRowTo(c1, "作息预设", cbBioPreset);
 
-        AddSliderRow(card1, "bioWakeHour", "起床时间", "到点自然醒", 0, 23, "点", 1,
-            delegate(double v) { app.bioWakeHour = (int)Math.Round(v); app.bioPreset = 2; if (!syncing) cbBioPreset.SelectedIndex = 2; RefreshPetStatsOnly(); }, 134, 22, 266);
-        AddSliderRow(card1, "bioSleepHour", "睡觉时间", "熬夜档可选到 02:00", 20, 26, "点", 1,
-            delegate(double v) { app.bioSleepHour = (int)Math.Round(v); app.bioPreset = 2; if (!syncing) cbBioPreset.SelectedIndex = 2; RefreshPetStatsOnly(); }, 134, 334, 266);
+        AddDualSliderTo(c1, "bioWakeHour", "起床时间", 0, 23, "点", 1, delegate(double v)
+        {
+            app.bioWakeHour = (int)v; app.bioPreset = 2;
+            if (cbBioPreset != null) cbBioPreset.SelectedIndex = 2;
+        }, "平时早上起床的时间（拖动后自动变为自定义时间）",
+            "bioSleepHour", "睡觉时间", 20, 26, "点", 1, delegate(double v)
+        {
+            app.bioSleepHour = (int)v; app.bioPreset = 2;
+            if (cbBioPreset != null) cbBioPreset.SelectedIndex = 2;
+        }, "晚上睡觉时间：24 点代表午夜 0 点，25 点代表凌晨 1 点，以此类推");
+        AddFull(pm, c1);
 
-        ModernCard card2 = new ModernCard();
-        card2.Title = "模拟时钟与一键演示";
-        card2.SetBounds(0, 236, 622, 212);
-        p.Controls.Add(card2);
-
-        string[] quickNames = { "早餐 08:00", "午餐 12:30", "午睡 13:45", "夜间 23:30" };
-        double[] quickH = { 8.0, 12.5, 13.75, 23.5 };
+        CardModel c2 = NewCard("模拟时钟试玩", 5);
+        string[] qNames = { "早餐", "午餐", "午睡", "夜晚" };
+        double[] qHours = { 8.0, 12.5, 13.75, 23.5 };
+        string[] qTips = { "模拟早上 08:00 早餐时段", "模拟中午 12:30 午餐时段", "模拟午后 13:45 午睡时段", "模拟深夜 23:30 睡眠时段" };
+        RoundButton[] qBtns = new RoundButton[4];
         for (int i = 0; i < 4; i++)
         {
-            RoundButton qb = new RoundButton();
-            qb.Text = quickNames[i]; qb.Font = UiStyle.FSmall;
-            qb.SetBounds(22 + i * 148, 44, 134, 29);
-            double hh = quickH[i];
-            qb.Click += delegate
+            double hh = qHours[i];
+            qBtns[i] = MakeBtn(qNames[i], false, UiStyle.TonalBg, false, delegate
             {
-                app.bioSimTime = true; app.bioSimHour = hh;
-                AfterAnyChange(); SyncFromApp();
-                SetPreviewMode(4);
-                RefreshPetStatsOnly();
-            };
-            card2.Controls.Add(qb);
+                app.bioSimTime = true;
+                app.bioSimHour = hh;
+                AfterAnyChange(); SyncFromApp(); SetPreviewMode(4); RefreshPetStatsOnly();
+            }, qTips[i]);
         }
-        AddToggleRow(card2, "bioSimTime", "使用模拟时钟（关闭则严格用系统时间）", "", 80, false, 622);
-        AddSliderRow(card2, "bioSimHour", "模拟几点几分", "拖动微调时间，右侧预览舞台同步换作息场景",
-            0, 96, "时", 4, delegate(double v) { app.bioSimHour = v; RefreshPetStatsOnly(); }, 126, 22, 392);
-        RoundButton bDemoNow = new RoundButton();
-        bDemoNow.Text = "桌面演示当前时段"; bDemoNow.Font = UiStyle.FSmall; bDemoNow.CustomBack = UiStyle.AccentSoft;
-        bDemoNow.SetBounds(424, 152, 176, 34);
-        bDemoNow.Click += delegate { app.TriggerBioNowPublic(); };
-        card2.Controls.Add(bDemoNow);
+        AddButtonsRowTo(c2, 34, qBtns);
+        AddToggleTo(c2, "bioSimTime", "使用模拟时钟", "开启后用下面的模拟时间驱动作息；关闭即恢复真实系统时间", false);
 
-        ModernCard card3 = new ModernCard();
-        card3.Title = "电子宠物养成与互动";
-        card3.SetBounds(0, 458, 622, 314);
-        p.Controls.Add(card3);
+        SliderGroup sgSim = MakeSliderGroup(c2.Card, "bioSimHour", "模拟时间", 0, 96, "时", 4, delegate(double v)
+        {
+            app.bioSimHour = v;
+            if (!app.bioSimTime) { app.bioSimTime = true; if (checks.ContainsKey("bioSimTime")) checks["bioSimTime"].Checked = true; }
+        }, "拖动模拟一天 24 小时的任意时刻（0.25 小时步进）");
+        RoundButton bBioNow = MakeBtn("桌面演示", false, UiStyle.AccentSoft, true, delegate { app.TriggerBioNowPublic(); }, "让桌面小猫立刻演示当前作息时段的动作");
+        c2.Card.Controls.Add(bBioNow);
+        c2.Rows.Add(delegate(int x, int y, int w)
+        {
+            int bw = 112;
+            if (w - bw - 14 >= 200)
+            {
+                PlaceSlider(sgSim, x, y, w - bw - 14);
+                bBioNow.SetBounds(x + w - bw, y + 22, bw, 34);
+                return 56;
+            }
+            PlaceSlider(sgSim, x, y, w);
+            bBioNow.SetBounds(x, y + 60, Math.Min(w, 180), 34);
+            return 98;
+        });
+        AddFull(pm, c2);
 
-        barHunger = new PetStatBar(); barHunger.Caption = "饱腹度"; barHunger.BarColor = Color.FromArgb(236, 166, 44);
-        barHunger.SetBounds(22, 42, 576, 28); card3.Controls.Add(barHunger);
-        barEnergy = new PetStatBar(); barEnergy.Caption = "精力值"; barEnergy.BarColor = Color.FromArgb(92, 158, 236);
-        barEnergy.SetBounds(22, 74, 576, 28); card3.Controls.Add(barEnergy);
-        barMood = new PetStatBar(); barMood.Caption = "心情值"; barMood.BarColor = Color.FromArgb(244, 128, 154);
-        barMood.SetBounds(22, 106, 576, 28); card3.Controls.Add(barMood);
-        barXp = new PetStatBar(); barXp.Caption = "成长经验"; barXp.BarColor = Color.FromArgb(88, 190, 138);
-        barXp.SetBounds(22, 138, 576, 28); card3.Controls.Add(barXp);
+        CardModel c3 = NewCard("养成与状态", 5);
+        barHunger = MakeStatBar(UiStyle.Accent, "饱腹度");
+        barEnergy = MakeStatBar(Color.FromArgb(92, 158, 236), "精力值");
+        barMood = MakeStatBar(Color.FromArgb(244, 128, 154), "心情值");
+        barXp = MakeStatBar(Color.FromArgb(88, 190, 138), "成长经验");
+        foreach (PetStatBar b in new PetStatBar[] { barHunger, barEnergy, barMood, barXp }) c3.Card.Controls.Add(b);
+        c3.Rows.Add(delegate(int x, int y, int w)
+        {
+            PetStatBar[] arr = { barHunger, barEnergy, barMood, barXp };
+            for (int i = 0; i < 4; i++) arr[i].SetBounds(x, y + i * S(28), w, S(24));
+            return S(4 * 28 - 4);
+        });
+        RoundButton bFeed = MakeBtn("喂食", false, UiStyle.TonalBg, false, delegate { app.FeedPetPublic(); }, "喂一顿饭：饱腹度 +30，心情小幅提升");
+        RoundButton bPat = MakeBtn("摸头", false, UiStyle.TonalBg, false, delegate { app.PatPetPublic(); }, "摸摸头：心情 +12，概率触发咕噜转圈");
+        RoundButton bPlay = MakeBtn("逗球", false, UiStyle.TonalBg, false, delegate { app.PlayPetPublic(); }, "陪它玩球：心情与经验提升");
+        AddButtonsRowTo(c3, 34, bFeed, bPat, bPlay);
+        AddToggleTo(c3, "petHudEnabled", "状态小牌", "在桌面小猫脚下显示当前等级与状态的小牌子（苹果或经典风）", false);
+        lblBioStatus = MakeLabel(c3.Card, "", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 300, 26, ContentAlignment.MiddleLeft);
+        c3.Rows.Add(delegate(int x, int y, int w)
+        {
+            lblBioStatus.SetBounds(x, y, w, S(26));
+            return S(26);
+        });
+        AddFull(pm, c3);
+    }
 
-        AddToggleRow(card3, "petHudEnabled", "在小猫脚下显示状态小牌", "显示等级 Lv、当前状态，以及橙色饱腹条与蓝色精力条", 172, true, 622);
-
-        RoundButton bFeed = new RoundButton();
-        bFeed.Text = "喂一顿 (+饱腹)"; bFeed.Font = UiStyle.FSmall; bFeed.CustomBack = UiStyle.AccentSoft;
-        bFeed.SetBounds(22, 228, 180, 34);
-        bFeed.Click += delegate { app.FeedPetPublic(); };
-        card3.Controls.Add(bFeed);
-
-        RoundButton bPat = new RoundButton();
-        bPat.Text = "摸摸头 (+心情)"; bPat.Font = UiStyle.FSmall;
-        bPat.SetBounds(222, 228, 172, 34);
-        bPat.Click += delegate { app.PatPetPublic(); };
-        card3.Controls.Add(bPat);
-
-        RoundButton bPlay = new RoundButton();
-        bPlay.Text = "逗猫球 (+心情)"; bPlay.Font = UiStyle.FSmall;
-        bPlay.SetBounds(414, 228, 184, 34);
-        bPlay.Click += delegate { app.PlayPetPublic(); };
-        card3.Controls.Add(bPlay);
-
-        lblBioStatus = MakeLabel(card3, "", UiStyle.FSmall, UiStyle.Muted, 22, 270, 576, 24, ContentAlignment.MiddleLeft);
-        ApplyPetUiStyleVisuals();
-        RefreshPetStatsOnly();
+    private PetStatBar MakeStatBar(Color c, string caption)
+    {
+        PetStatBar b = new PetStatBar();
+        b.BarColor = c; b.Caption = caption;
+        return b;
     }
 
     private void SetPetUiStyle(int style)
     {
-        app.petUiStyle = (style == 0 ? 0 : 1);
+        app.petUiStyle = style == 0 ? 0 : 1;
         AfterAnyChange();
         ApplyPetUiStyleVisuals();
         RefreshPetStatsOnly();
@@ -1197,35 +1689,29 @@ internal class SettingsForm : Form
 
     internal void ApplyPetUiStyleVisuals()
     {
-        bool apple = (app.petUiStyle == 1);
-        Color hCol = apple ? Color.FromArgb(255, 159, 10) : Color.FromArgb(236, 166, 44);
-        Color eCol = apple ? Color.FromArgb(10, 132, 255) : Color.FromArgb(92, 158, 236);
-        Color mCol = apple ? Color.FromArgb(255, 55, 95) : Color.FromArgb(244, 128, 154);
-        Color xCol = apple ? Color.FromArgb(48, 209, 88) : Color.FromArgb(88, 190, 138);
-        PetStatBar[] bars = { barHunger, barEnergy, barMood, barXp, psHunger, psEnergy, psMood, psXp };
-        Color[] cols = { hCol, eCol, mCol, xCol, hCol, eCol, mCol, xCol };
-        for (int i = 0; i < bars.Length; i++)
+        bool apple = app.petUiStyle == 1;
+        PetStatBar[] allBars = { barHunger, barEnergy, barMood, barXp, psHunger, psEnergy, psMood, psXp };
+        foreach (PetStatBar b in allBars)
         {
-            if (bars[i] != null && !bars[i].IsDisposed)
-            {
-                bars[i].UiStyleMode = apple ? 1 : 0;
-                bars[i].BarColor = cols[i];
-                bars[i].Invalidate();
-            }
+            if (b == null || b.IsDisposed) continue;
+            b.UiStyleMode = app.petUiStyle;
+            b.Invalidate();
         }
-        if (btnPetStyleApple != null)
+        if (btnPetStyleApple != null && !btnPetStyleApple.IsDisposed)
         {
             btnPetStyleApple.PrimaryStyle = apple;
-            btnPetStyleApple.CustomBack = apple ? UiStyle.DarkBtn : UiStyle.TonalBg;
+            btnPetStyleApple.CustomBack = apple ? UiStyle.Accent : UiStyle.TonalBg;
+            btnPetStyleApple.Invalidate();
         }
-        if (btnPetStyleClassic != null)
+        if (btnPetStyleClassic != null && !btnPetStyleClassic.IsDisposed)
         {
             btnPetStyleClassic.PrimaryStyle = !apple;
-            btnPetStyleClassic.CustomBack = !apple ? UiStyle.DarkBtn : UiStyle.TonalBg;
+            btnPetStyleClassic.CustomBack = !apple ? UiStyle.Accent : UiStyle.TonalBg;
+            btnPetStyleClassic.Invalidate();
         }
         if (petStageCard != null && !petStageCard.IsDisposed)
         {
-            petStageCard.BackColor = apple ? Color.FromArgb(245, 246, 248) : Color.FromArgb(250, 250, 251);
+            petStageCard.BackColor = apple ? Color.FromArgb(248, 248, 250) : Color.FromArgb(250, 249, 245);
             petStageCard.Invalidate();
         }
     }
@@ -1239,241 +1725,16 @@ internal class SettingsForm : Form
         barEnergy.Value = (int)Math.Round(app.petEnergy); barEnergy.Suffix = app.petEnergy.ToString("0") + "%"; barEnergy.Invalidate();
         barMood.Value = (int)Math.Round(app.petMood); barMood.Suffix = app.petMood.ToString("0") + "%"; barMood.Invalidate();
         barXp.Value = (int)Math.Round(xpInLv / 60.0 * 100.0); barXp.Suffix = "Lv." + lvl + " (" + xpInLv + "/60)"; barXp.Invalidate();
-        if (lblBioStatus != null) lblBioStatus.Text = app.GetBioStatusSummary();
+        if (lblBioStatus != null) lblBioStatus.Text = "当前时段：" + app.GetBioPhaseLabelText();
         if (psHunger != null && !psHunger.IsDisposed)
         {
             psHunger.Value = (int)Math.Round(app.petHunger); psHunger.Suffix = app.petHunger.ToString("0") + "%"; psHunger.Invalidate();
             psEnergy.Value = (int)Math.Round(app.petEnergy); psEnergy.Suffix = app.petEnergy.ToString("0") + "%"; psEnergy.Invalidate();
             psMood.Value = (int)Math.Round(app.petMood); psMood.Suffix = app.petMood.ToString("0") + "%"; psMood.Invalidate();
             psXp.Value = (int)Math.Round(xpInLv / 60.0 * 100.0); psXp.Suffix = "Lv." + lvl + " " + xpInLv + "/60"; psXp.Invalidate();
-            lblPetHead.Text = "电子宠物 · 当前等级 Lv." + lvl;
-            lblPetNext.Text = "当前作息：" + app.GetBioPhaseLabelText() + "\n下一事件：" + app.GetBioNextEventText() + "\n关闭模拟时钟即恢复真实系统时间";
+            lblPetHead.Text = "电子宠物 · Lv." + lvl;
+            lblPetNext.Text = "当前：" + app.GetBioPhaseLabelText() + " · 下一：" + app.GetBioNextEventText();
         }
-    }
-
-    private SegmentedControl segScratchMode;
-
-    private void BuildFunActionPage(Panel p)
-    {
-        p.AutoScroll = true;
-        ModernCard card1 = new ModernCard();
-        card1.Title = "经典萌宠动作 · 一键试演";
-        card1.SetBounds(0, 0, 648, 248);
-        p.Controls.Add(card1);
-
-        string[,] items = {
-            { "roll", "在地上打滚", "仰躺来回翻滚、四爪蹬踢" },
-            { "bellyRub", "翻肚皮摸肚肚", "四脚朝天踩奶、眯眼打呼噜" },
-            { "tailWag", "坐着甩尾巴", "坐姿翘尾左右轻摆、开心眯眼" },
-            { "eat", "低头干饭", "四爪站定，把嘴伸进碗里吃粮" }
-        };
-        for (int i = 0; i < 4; i++)
-        {
-            int col = i % 2, row = i / 2;
-            Panel box = new Panel();
-            box.BackColor = Color.FromArgb(247, 248, 250);
-            box.SetBounds(22 + col * 308, 46 + row * 98, 296, 88);
-            MakeLabel(box, items[i, 1], UiStyle.FBody, UiStyle.Ink, 12, 6, 200, 24, ContentAlignment.MiddleLeft);
-            MakeLabel(box, items[i, 2], UiStyle.FSmall, UiStyle.Muted, 12, 30, 276, 20, ContentAlignment.MiddleLeft);
-
-            RoundButton bPrev = new RoundButton();
-            bPrev.Text = "右侧预览"; bPrev.Font = UiStyle.FSmall;
-            bPrev.SetBounds(12, 55, 126, 28);
-            string clipKey = items[i, 0];
-            bPrev.Click += delegate { SelectActionPreview(clipKey); };
-            box.Controls.Add(bPrev);
-
-            RoundButton bDesk = new RoundButton();
-            bDesk.Text = "桌面演一下"; bDesk.Font = UiStyle.FSmall;
-            bDesk.CustomBack = UiStyle.AccentSoft;
-            bDesk.SetBounds(152, 55, 130, 28);
-            bDesk.Click += delegate { app.RequestDesktopClipPublic(clipKey); };
-            box.Controls.Add(bDesk);
-            card1.Controls.Add(box);
-        }
-
-        ModernCard cardNew = new ModernCard();
-        cardNew.Title = "萌宠动作库（开关同时控制随机池与玩法联动）";
-        cardNew.SetBounds(0, 262, 648, 438);
-        p.Controls.Add(cardNew);
-
-        string[,] newItems =
-        {
-            { "挠挠头", "前爪/后爪可自选", "trickScratch" },
-            { "远跳找你", "隔太远蓄力飞扑", "trickLeap" },
-            { "咕噜转圈", "原地开心转一圈", "trickPurr" },
-            { "扭屁股扑击", "蓄力飞扑拍球", "trickPounce" },
-            { "舔爪洗脸", "饭后洗脸理毛", "trickFaceWash" },
-            { "面包猫", "久不动揣手手", "trickLoaf" },
-            { "转晕摔倒", "原版眩晕翻滚", "trickSpin" },
-            { "哈欠懒腰", "睡醒舒展哈欠", "trickYawn" },
-            { "兔子蹬", "抱球抱爪连蹬", "trickBunny" }
-        };
-        string[] cardClips = { "scratchFront", "leap", "purr360", "pounce", "faceWash", "loaf", "spinFall", "yawnStretch", "bunnyKick" };
-        for (int i = 0; i < 9; i++)
-        {
-            ModernCard sub = new ModernCard();
-            int col = i % 3, row = i / 3;
-            sub.SetBounds(16 + col * 210, 46 + row * 108, 196, 100);
-            string tglKey = newItems[i, 2];
-            string clipPreview = cardClips[i];
-
-            MakeLabel(sub, newItems[i, 0], UiStyle.FBody, UiStyle.Ink, 12, 8, 132, 24, ContentAlignment.MiddleLeft);
-            MakeLabel(sub, newItems[i, 1], UiStyle.FSmall, UiStyle.Muted, 12, 32, 174, 22, ContentAlignment.MiddleLeft);
-
-            ToggleSwitch t = new ToggleSwitch();
-            t.SetBounds(146, 10, 40, 22);
-            t.CheckedChanged += delegate { if (!syncing) applyToggle(tglKey, t.Checked, false); };
-            sub.Controls.Add(t);
-            checks[tglKey] = t;
-
-            RoundButton bPrev = new RoundButton();
-            bPrev.Text = "预览"; bPrev.Font = UiStyle.FSmall;
-            bPrev.SetBounds(12, 60, 80, 28);
-            bPrev.Click += delegate { SelectActionPreview(clipPreview); };
-            sub.Controls.Add(bPrev);
-
-            RoundButton bDesk = new RoundButton();
-            bDesk.Text = "桌面演"; bDesk.Font = UiStyle.FSmall;
-            bDesk.CustomBack = UiStyle.AccentSoft;
-            bDesk.SetBounds(102, 60, 80, 28);
-            bDesk.Click += delegate { app.RequestDesktopClipPublic(clipPreview); };
-            sub.Controls.Add(bDesk);
-            cardNew.Controls.Add(sub);
-        }
-
-        MakeLabel(cardNew, "挠头方式", UiStyle.FBody, UiStyle.InkSoft, 22, 380, 110, 28, ContentAlignment.MiddleLeft);
-        segScratchMode = new SegmentedControl(new string[] { "随机前后爪", "只用前爪", "只用后爪" });
-        segScratchMode.Font = UiStyle.FBody;
-        segScratchMode.SetBounds(138, 379, 360, 32);
-        segScratchMode.SelectedIndexChanged += delegate
-        {
-            if (!syncing) { app.scratchMode = segScratchMode.SelectedIndex; AfterAnyChange(); }
-        };
-        cardNew.Controls.Add(segScratchMode);
-
-        ModernCard card2 = new ModernCard();
-        card2.Title = "经典随机池与触发参数";
-        card2.SetBounds(0, 712, 648, 434);
-        p.Controls.Add(card2);
-        AddHalfToggle(card2, "trickRoll", "随机打滚", 22, 44);
-        AddHalfToggle(card2, "trickTail", "随机甩尾", 326, 44);
-        AddHalfToggle(card2, "trickBelly", "随机摸肚", 22, 80);
-        AddHalfToggle(card2, "trickEat", "随机干饭", 326, 80);
-        AddSliderRow(card2, "trickAmp", "新动作速度倍率", "调节趣味卖萌动作的播放快慢（1.0× 原速）",
-            40, 200, "×", 100, delegate(double v) { app.trickAmpScale = v; }, 118);
-        AddSliderRow(card2, "leapMinDist", "远跳触发距离", "小猫离鼠标超过这个距离才可能起跳",
-            250, 1000, "px", 1, delegate(double v) { app.leapMinDist = v; }, 190);
-        AddSliderRow(card2, "leapProb", "远跳触发概率", "每次远离鼠标时触发远跳的概率",
-            0, 100, "%", 1, delegate(double v) { app.leapProb = v / 100.0; }, 262);
-        AddSliderRow(card2, "loafStillSec", "面包猫等待时长", "鼠标静止且小猫坐着超过此时长就变面包猫",
-            6, 30, "秒", 1, delegate(double v) { app.loafStillSec = v; }, 334);
-    }
-
-    private void AddHalfToggle(Control parent, string key, string text, int x, int y)
-    {
-        MakeLabel(parent, text, UiStyle.FBody, UiStyle.InkSoft, x, y, 210, 28, ContentAlignment.MiddleLeft);
-        ToggleSwitch t = new ToggleSwitch();
-        int swX = (x < 100) ? 250 : 586;
-        t.SetBounds(swX, y + 3, 40, 22);
-        t.CheckedChanged += delegate { if (!syncing) applyToggle(key, t.Checked, false); };
-        parent.Controls.Add(t);
-        checks[key] = t;
-    }
-
-    private void BuildYarnPage(Panel p)
-    {
-        ModernCard card1 = new ModernCard();
-        card1.Title = "快捷键与拍球节奏";
-        card1.SetBounds(0, 0, 648, 244);
-        p.Controls.Add(card1);
-
-        AddToggleRow(card1, "circleEnabled", "启用 Ctrl+Shift+左键 放毛线球", "放球后再按一次可换位置，点毛线球本身收回", 48, true);
-        AddSliderRow(card1, "yarnTempo", "拍球间隔倍率", "小于 1 拍得更勤快，大于 1 更悠闲",
-            50, 200, "×", 100, delegate(double v) { app.yarnTempoScale = v; }, 104);
-
-        RoundButton bSummon = new RoundButton();
-        bSummon.Text = "在猫身边放毛线球"; bSummon.CustomBack = UiStyle.AccentSoft;
-        bSummon.SetBounds(22, 190, 294, 36); bSummon.Font = UiStyle.FH;
-        bSummon.Click += delegate
-        {
-            double gx = app.GetCatScreenGroundX(), gy = app.GetCatScreenGroundY();
-            app.EnterYarnModePublic(gx + 60, gy + 15);
-        };
-        card1.Controls.Add(bSummon);
-
-        RoundButton bRecall = new RoundButton();
-        bRecall.Text = "收回毛线球恢复跟随";
-        bRecall.SetBounds(330, 190, 296, 36); bRecall.Font = UiStyle.FH;
-        bRecall.Click += delegate { app.ExitYarnModePublic(true); };
-        card1.Controls.Add(bRecall);
-
-        ModernCard card2 = new ModernCard();
-        card2.Title = "玩法与兼容说明";
-        card2.SetBounds(0, 258, 648, 350);
-        p.Controls.Add(card2);
-
-        string[,] rows = {
-            { "指哪停哪", "在想让它待的位置按住 Ctrl+Shift 点一下左键，小猫自己走过去坐下玩。" },
-            { "点毛线球收回，点猫身不误触", "左键点毛线球，小猫喵一声后恢复跟手；点猫身直接穿透，鼠标完全自由用。" },
-            { "多屏与混合缩放已适配", "支持 150% + 100% 等多显示器不同缩放比例，快捷键落点与点击位置精准。" },
-            { "管理员窗口权限说明", "管理员权限的软件会限制鼠标钩子，右键以管理员身份运行本程序即可兼容。" }
-        };
-        for (int i = 0; i < 4; i++)
-        {
-            int y = 48 + i * 74;
-            MakeLabel(card2, rows[i, 0], UiStyle.FH, UiStyle.InkSoft, 22, y, 604, 26, ContentAlignment.MiddleLeft);
-            MakeLabel(card2, rows[i, 1], UiStyle.FSub, UiStyle.Muted, 22, y + 27, 604, 24, ContentAlignment.MiddleLeft);
-            if (i < 3) MakeDivider(card2, 22, y + 60, 604);
-        }
-    }
-
-    private void BuildDragPage(Panel p)
-    {
-        ModernCard card1 = new ModernCard();
-        card1.Title = "猫头悬停与抓起拖拽";
-        card1.SetBounds(0, 0, 648, 420);
-        p.Controls.Add(card1);
-
-        AddToggleRow(card1, "dragEnabled", "开启按住猫头拖拽移动", "鼠标移到小猫头上按住左键即可拎起拖拽，轻轻点一下头会喵一声回应", 48, true);
-        AddToggleRow(card1, "dragHintCursor", "悬停猫头显示手型光标", "鼠标移到小猫头上变成手型提示可拎起（不再显示虚线圆圈）", 104, true);
-
-        MakeLabel(card1, "松手后行为", UiStyle.FBody, UiStyle.InkSoft, 22, 164, 260, 30, ContentAlignment.MiddleLeft);
-        cbDragRelease = new ModernDropdown();
-        cbDragRelease.Items.AddRange(new string[] { "原地歇一会儿再追鼠标（推荐）", "松手后立即追上鼠标", "原地留守（鼠标走远再回来）" });
-        cbDragRelease.SetBounds(376, 162, 250, 32);
-        cbDragRelease.SelectedIndexChanged += delegate
-        {
-            if (!syncing && cbDragRelease.SelectedIndex >= 0) { app.dragReleaseMode = cbDragRelease.SelectedIndex; AfterAnyChange(); }
-        };
-        card1.Controls.Add(cbDragRelease);
-
-        AddSliderRow(card1, "dragSwingScale", "拎起摇晃幅度", "拖动时小猫随速度甩动摆动的幅度倍率",
-            30, 200, "×", 100, delegate(double v) { app.dragSwingScale = v; }, 206);
-        AddSliderRow(card1, "dragHoldSec", "松手原地停留时间", "选择「原地歇一会儿」时的停留秒数",
-            5, 80, "s", 10, delegate(double v) { app.dragHoldSec = v; }, 280);
-
-        MakeDivider(card1, 22, 358, 604);
-        MakeLabel(card1, "快捷键提示：按住 Ctrl+Shift 再点左键仍然优先放毛线球，不会触发抓猫。", UiStyle.FSmall, UiStyle.Muted, 22, 366, 604, 26, ContentAlignment.MiddleLeft);
-
-        ModernCard card2 = new ModernCard();
-        card2.Title = "马上体验与舞台预览";
-        card2.SetBounds(0, 432, 648, 168);
-        p.Controls.Add(card2);
-
-        RoundButton bDemo = new RoundButton();
-        bDemo.Text = "演示：把桌面小猫拎起来晃一晃"; bDemo.CustomBack = UiStyle.AccentSoft;
-        bDemo.SetBounds(22, 52, 294, 40); bDemo.Font = UiStyle.FH;
-        bDemo.Click += delegate { app.StartDragDemoPublic(); };
-        card2.Controls.Add(bDemo);
-
-        RoundButton bStageDemo = new RoundButton();
-        bStageDemo.Text = "在右侧舞台里试着拖一拖";
-        bStageDemo.SetBounds(330, 52, 296, 40); bStageDemo.Font = UiStyle.FH;
-        bStageDemo.Click += delegate { SetPreviewMode(3); };
-        card2.Controls.Add(bStageDemo);
-
-        MakeLabel(card2, "拖得越快小猫晃得越欢；松手后按你选择的模式落地，并会播一小段落地缓冲。", UiStyle.FSmall, UiStyle.Muted, 22, 104, 604, 24, ContentAlignment.MiddleLeft);
     }
 
     private Image MakeCatThumb(string coatKey, int size)
@@ -1497,185 +1758,566 @@ internal class SettingsForm : Form
     }
 
     // ---------------- Right Preview Panel ----------------
-
     private void BuildPreviewPanel()
     {
-        ModernCard card = new ModernCard();
-        card.SetBounds(684, 140, 332, 608);
-        Controls.Add(card);
+        previewCard = new ModernCard();
+        previewCard.Title = "";
+        previewCard.BackColor = UiStyle.WindowBg;
+        Controls.Add(previewCard);
 
         modeSeg = new SegmentedControl(new string[] { "动作", "跟手", "玩球", "拖拽", "宠物" });
-        modeSeg.Font = UiStyle.FBody;
-        modeSeg.SetBounds(12, 14, 308, 34);
-        modeSeg.SelectedIndexChanged += delegate { if (!syncing) ApplyModeSwitch(modeSeg.SelectedIndex); };
-        card.Controls.Add(modeSeg);
+        modeSeg.Font = SF(9f, FontStyle.Regular);
+        modeSeg.SelectedIndexChanged += delegate { if (!syncing) SetPreviewMode(modeSeg.SelectedIndex); };
+        previewCard.Controls.Add(modeSeg);
 
         stage = new StageBox();
-        stage.SetBounds(12, 54, 308, 212);
-        stage.PaintStage = RenderStage;
+        stage.PaintStage = RenderStageScaled;
+        previewCard.Controls.Add(stage);
         stage.MouseMove += delegate(object s, MouseEventArgs e)
         {
-            lastMouseInStage = new PointF(e.X, e.Y); mouseLeaveTime = DateTime.Now;
-            if (mode == 3) OnStageDragMouseMove(e.X, e.Y, e.Button == MouseButtons.Left);
-            else stage.Cursor = Cursors.Default;
+            float vx = (e.X - stageOX) / Math.Max(0.01f, stageK), vy = (e.Y - stageOY) / Math.Max(0.01f, stageK);
+            vx = Math.Max(0, Math.Min(VirtW, vx)); vy = Math.Max(0, Math.Min(VirtH, vy));
+            lastMouseInStage = new PointF(vx, vy); mouseLeaveTime = DateTime.Now;
+            OnStageDragMouseMove(vx, vy, e.Button == MouseButtons.Left);
         };
         stage.MouseDown += delegate(object s, MouseEventArgs e)
         {
-            if (mode == 3 && e.Button == MouseButtons.Left) OnStageDragMouseDown(e.X, e.Y);
+            if (e.Button == MouseButtons.Left)
+            {
+                float vx = (e.X - stageOX) / Math.Max(0.01f, stageK), vy = (e.Y - stageOY) / Math.Max(0.01f, stageK);
+                OnStageDragMouseDown(vx, vy);
+            }
         };
-        stage.MouseUp += delegate(object s, MouseEventArgs e)
-        {
-            if (mode == 3 && e.Button == MouseButtons.Left) OnStageDragMouseUp();
-        };
+        stage.MouseUp += delegate(object s, MouseEventArgs e) { OnStageDragMouseUp(); };
         stage.MouseLeave += delegate { mouseLeaveTime = DateTime.MinValue; };
-        card.Controls.Add(stage);
 
-        lblModeHint = MakeLabel(card, "", UiStyle.FSmall, UiStyle.Muted, 14, 270, 304, 22, ContentAlignment.MiddleLeft);
-        lblActTry = MakeLabel(card, "动作试看", UiStyle.FSmall, UiStyle.InkSoft, 14, 296, 110, 26, ContentAlignment.MiddleLeft);
+        lblModeHint = MakeLabel(previewCard, "左盘转向", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 28, ContentAlignment.MiddleLeft);
+        lblActTry = MakeLabel(previewCard, "", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 10, 20, ContentAlignment.MiddleLeft);
+        lblActTry.Visible = false;
 
-        RoundButton bDesktopAct = new RoundButton();
-        bDesktopActBtn = bDesktopAct;
-        bDesktopAct.Text = "让桌面小猫也来一下";
-        bDesktopAct.CustomBack = UiStyle.AccentSoft;
-        bDesktopAct.SetBounds(128, 294, 192, 28);
-        bDesktopAct.Font = UiStyle.FSmall;
-        bDesktopAct.Click += delegate
+        bDesktopActBtn = MakeBtn("桌面演示", false, UiStyle.AccentSoft, true, delegate
         {
             if (mode == 2) app.SummonYarnNowPublic();
             else if (mode == 4) app.TriggerBioNowPublic();
-            else if (mode == 3 || curAct == "drag") app.StartDragDemoPublic();
+            else if (mode == 3) app.StartDragDemoPublic();
             else app.RequestDesktopClipPublic(curAct);
-        };
-        card.Controls.Add(bDesktopAct);
+        }, "让桌面上的真小猫立刻演示当前预览的内容");
+        previewCard.Controls.Add(bDesktopActBtn);
 
-        FlowLayoutPanel flow = new FlowLayoutPanel();
-        actFlow = flow;
-        flow.SetBounds(12, 328, 308, 148);
-        flow.WrapContents = true;
-        flow.FlowDirection = FlowDirection.LeftToRight;
-        flow.Padding = new Padding(0);
-        flow.Margin = new Padding(0);
-        card.Controls.Add(flow);
-
+        // Action chips: classic + all new tricks so every action is previewable here
         string[,] acts = {
-            { "idle", "待机" }, { "walk", "走路" }, { "run", "跑步" }, { "sit", "坐下" },
-            { "lieDown", "躺下" }, { "sleep", "睡觉" }, { "wake", "醒来" },
-            { "stretch", "伸懒腰" }, { "meow", "喵叫" }, { "pawLeft", "左爪" }, { "pawRight", "右爪" },
-            { "pawBoth", "双爪" }, { "loading", "加载" }, { "drag", "被拎起" },
-            { "roll", "打滚" }, { "bellyRub", "摸肚肚" }, { "tailWag", "甩尾巴" }, { "eat", "干饭" }
+            { "idle", "待机" }, { "walk", "走路" }, { "run", "奔跑" }, { "sit", "坐下" },
+            { "lieDown", "趴下" }, { "sleep", "睡觉" }, { "wake", "睡醒" }, { "stretch", "懒腰" },
+            { "meow", "喵叫" }, { "pawLeft", "左拍" }, { "pawRight", "右拍" }, { "pawBoth", "双拍" },
+            { "roll", "打滚" }, { "bellyRub", "摸肚" }, { "tailWag", "甩尾" }, { "eat", "干饭" },
+            { "scratchFront", "挠头" }, { "leap", "远跳" }, { "purr360", "转圈" }, { "pounce", "扑击" },
+            { "faceWash", "洗脸" }, { "loaf", "面包猫" }, { "spinFall", "摔倒" }, { "yawnStretch", "哈欠" },
+            { "bunnyKick", "兔蹬" }, { "drag", "拎起" }
         };
         actKeyOrder = new string[acts.GetLength(0)];
+        actFlow = new FlowLayoutPanel();
+        actFlow.FlowDirection = FlowDirection.LeftToRight;
+        actFlow.WrapContents = true;
+        actFlow.AutoScroll = false;
+        actFlow.BackColor = Color.White;
+        previewCard.Controls.Add(actFlow);
         for (int i = 0; i < acts.GetLength(0); i++)
         {
+            string key = acts[i, 0];
+            actKeyOrder[i] = key;
             RoundButton b = new RoundButton();
             b.Text = acts[i, 1];
-            b.Size = new Size(70, 25);
-            b.Margin = new Padding(0, 0, 6, 4);
-            actKeyOrder[i] = acts[i, 0];
-            b.Font = UiStyle.FSmall;
-            string clipKey = acts[i, 0];
-            b.Click += delegate { SelectActionPreview(clipKey); };
-            flow.Controls.Add(b);
+            b.Font = SF(8f, FontStyle.Regular);
+            b.PillShape = true;
+            b.TabStop = false;
+            b.Margin = new Padding(0, 0, S(5), S(4));
+            b.Click += delegate { SelectActionPreview(key); };
+            actFlow.Controls.Add(b);
             actButtons.Add(b);
         }
 
-        string[,] arrowGrid = {
-            { "↖", "↑", "↗" },
-            { "←", "", "→" },
-            { "↙", "↓", "↘" }
-        };
+        // 3x3 direction compass
         int[,] dirGrid = { { 5, 4, 3 }, { 6, -1, 2 }, { 7, 0, 1 } };
+        string[] dirNames = { "东", "东北", "北", "西北", "西", "西南", "南", "东南" };
         for (int r = 0; r < 3; r++)
         {
             for (int c = 0; c < 3; c++)
             {
                 int d = dirGrid[r, c];
-                if (d < 0)
+                if (d < 0) continue;
+                RoundButton db = new RoundButton();
+                string[] arrowByDir = { "↓", "↘", "→", "↗", "↑", "↖", "←", "↙" };
+                db.Text = arrowByDir[d];
+                db.Font = SF(8f, FontStyle.Regular);
+                db.CustomBack = Color.FromArgb(240, 242, 246);
+                db.TabStop = false;
+                int dd = d;
+                db.Click += delegate
                 {
-                    lblDirMid = MakeLabel(card, "向", UiStyle.FSmall, UiStyle.Muted, 14 + c * 26, 480 + r * 24, 25, 23, ContentAlignment.MiddleCenter);
-                }
-                else
-                {
-                    RoundButton b = new RoundButton();
-                    b.Text = arrowGrid[r, c];
-                    b.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
-                    b.SetBounds(14 + c * 26, 480 + r * 24, 25, 23);
-                    int dd = d;
-                    b.Click += delegate { curDir8 = dd; if (mode != 0) SetPreviewMode(0); RefreshCompassAndSpeedHighlights(); };
-                    card.Controls.Add(b);
-                    compassButtons.Add(new KeyValuePair<string, RoundButton>(d.ToString(), b));
-                }
+                    curDir8 = dd;
+                    if (mode != 0) SetPreviewMode(0);
+                    RefreshCompassAndSpeedHighlights();
+                };
+                tip.SetToolTip(db, "切换预览朝向：" + dirNames[d]);
+                previewCard.Controls.Add(db);
+                compassButtons.Add(new KeyValuePair<string, RoundButton>(dd.ToString(), db));
             }
         }
+        lblDirMid = MakeLabel(previewCard, "·", SF(10f, FontStyle.Bold), UiStyle.Muted, 0, 0, 20, 20, ContentAlignment.MiddleCenter);
+        lblDirMid.ForeColor = UiStyle.Muted;
 
-        RoundButton bPrev = new RoundButton();
-        bPrevF = bPrev;
-        bPrev.Text = "<"; bPrev.SetBounds(100, 480, 30, 25);
-        bPrev.Click += delegate { playing = false; StepFrame(-1); UpdatePlayBtn(); };
-        card.Controls.Add(bPrev);
-
-        btnPlayPause = new RoundButton();
-        btnPlayPause.Text = "暂停"; btnPlayPause.SetBounds(134, 480, 56, 25);
-        btnPlayPause.Click += delegate { TogglePlayPause(); };
-        card.Controls.Add(btnPlayPause);
-
-        RoundButton bNext = new RoundButton();
-        bNextF = bNext;
-        bNext.Text = ">"; bNext.SetBounds(194, 480, 30, 25);
-        bNext.Click += delegate { playing = false; StepFrame(1); UpdatePlayBtn(); };
-        card.Controls.Add(bNext);
-
-        lblFrameInfo = MakeLabel(card, "1 / 16", UiStyle.FSmall, UiStyle.InkSoft, 230, 480, 80, 25, ContentAlignment.MiddleLeft);
+        bPrevF = MakeBtn("◀", false, UiStyle.TonalBg, false, delegate { StepFrame(-1); }, "上一帧");
+        bNextF = MakeBtn("▶", false, UiStyle.TonalBg, false, delegate { StepFrame(1); }, "下一帧");
+        btnPlayPause = MakeBtn("暂停", false, UiStyle.TonalBg, false, delegate { TogglePlayPause(); }, "播放或暂停动作");
+        previewCard.Controls.Add(bPrevF);
+        previewCard.Controls.Add(bNextF);
+        previewCard.Controls.Add(btnPlayPause);
+        lblFrameInfo = MakeLabel(previewCard, "1 / 1", SF(8f, FontStyle.Regular), UiStyle.Muted, 0, 0, 60, 24, ContentAlignment.MiddleCenter);
+        lblFrameInfo.Font = SF(7.5f, FontStyle.Regular);
+        previewCard.Controls.Add(lblFrameInfo);
 
         double[] rates = { 0.25, 0.5, 1.0, 2.0 };
-        string[] rLabels = { "0.25x", "0.5x", "1x", "2x" };
-        for (int i = 0; i < 4; i++)
+        string[] rateNames = { "0.25x", "0.5x", "1x", "2x" };
+        for (int i = 0; i < rates.Length; i++)
         {
-            RoundButton rb = new RoundButton();
-            rb.Text = rLabels[i]; rb.Tag = rates[i];
-            rb.SetBounds(100 + i * 52, 512, 49, 25);
-            rb.Font = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular);
-            double rv = rates[i];
-            rb.Click += delegate { rateMul = rv; RefreshCompassAndSpeedHighlights(); };
-            card.Controls.Add(rb);
-            speedPills.Add(new KeyValuePair<double, RoundButton>(rv, rb));
+            double rr = rates[i];
+            RoundButton sp = MakeBtn(rateNames[i], false, UiStyle.TonalBg, false, delegate
+            {
+                rateMul = rr;
+                RefreshCompassAndSpeedHighlights();
+            }, "调整预览播放倍率");
+            sp.Font = SF(7.5f, FontStyle.Regular);
+            previewCard.Controls.Add(sp);
+            speedPills.Add(new KeyValuePair<double, RoundButton>(rr, sp));
         }
 
         frameSlider = new NiceSlider();
-        frameSlider.Minimum = 0; frameSlider.Maximum = 15;
-        frameSlider.SetBounds(14, 548, 304, 26);
+        frameSlider.Minimum = 0; frameSlider.Maximum = 24;
         frameSlider.ValueChanged += delegate
         {
-            if (mode == 0 && !syncing)
-            {
-                playing = false;
-                ClipDef def = Clips.All[curAct];
-                double localT = (frameSlider.Value + 0.5) * def.Duration / def.Count;
-                actClock = localT / def.Speed;
-                UpdatePlayBtn();
-            }
+            if (syncing || mode != 0) return;
+            playing = false;
+            UpdatePlayBtn();
+            ClipDef def = Clips.All[curAct];
+            actClock = (frameSlider.Value + 0.01) * def.Duration / def.Count / def.Speed;
         };
-        card.Controls.Add(frameSlider);
+        previewCard.Controls.Add(frameSlider);
 
-        // Bio mode pet status card (visible only in mode 4)
+        // Pet stat card for mode 4
         petStageCard = new Panel();
-        petStageCard.SetBounds(12, 330, 308, 246);
-        petStageCard.BackColor = Color.FromArgb(250, 250, 251);
-        card.Controls.Add(petStageCard);
-        lblPetHead = MakeLabel(petStageCard, "电子宠物养成状态", UiStyle.FSmall, UiStyle.InkSoft, 12, 10, 284, 24, ContentAlignment.MiddleLeft);
-        psHunger = new PetStatBar(); psHunger.Caption = "饱腹度"; psHunger.BarColor = Color.FromArgb(236, 166, 44);
-        psHunger.SetBounds(10, 40, 286, 26); petStageCard.Controls.Add(psHunger);
-        psEnergy = new PetStatBar(); psEnergy.Caption = "精力值"; psEnergy.BarColor = Color.FromArgb(92, 158, 236);
-        psEnergy.SetBounds(10, 70, 286, 26); petStageCard.Controls.Add(psEnergy);
-        psMood = new PetStatBar(); psMood.Caption = "心情值"; psMood.BarColor = Color.FromArgb(244, 128, 154);
-        psMood.SetBounds(10, 100, 286, 26); petStageCard.Controls.Add(psMood);
-        psXp = new PetStatBar(); psXp.Caption = "经验值"; psXp.BarColor = Color.FromArgb(88, 190, 138);
-        psXp.SetBounds(10, 130, 286, 26); petStageCard.Controls.Add(psXp);
-        lblPetNext = MakeLabel(petStageCard, "", UiStyle.FSmall, UiStyle.Muted, 10, 168, 288, 64, ContentAlignment.TopLeft);
+        petStageCard.BackColor = Color.FromArgb(248, 248, 250);
+        previewCard.Controls.Add(petStageCard);
+        lblPetHead = MakeLabel(petStageCard, "电子宠物", SF(9f, FontStyle.Bold), UiStyle.Ink, 0, 0, 260, 26, ContentAlignment.MiddleLeft);
+        psHunger = MakeStatBar(UiStyle.Accent, "饱腹度");
+        psEnergy = MakeStatBar(Color.FromArgb(92, 158, 236), "精力值");
+        psMood = MakeStatBar(Color.FromArgb(244, 128, 154), "心情值");
+        psXp = MakeStatBar(Color.FromArgb(88, 190, 138), "经验值");
+        foreach (PetStatBar b in new PetStatBar[] { psHunger, psEnergy, psMood, psXp }) petStageCard.Controls.Add(b);
+        lblPetNext = MakeLabel(petStageCard, "", SF(8f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 26, ContentAlignment.MiddleLeft);
         petStageCard.Visible = false;
-
-        SetPreviewMode(0);
     }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        if (stageBuffer != null) { try { stageBuffer.Dispose(); } catch { } stageBuffer = null; }
+        base.OnHandleDestroyed(e);
+    }
+
+    private void RenderStageScaled(Graphics g, Rectangle r)
+    {
+        if (r.Width <= 4 || r.Height <= 4) return;
+        if (stageBuffer == null) stageBuffer = new Bitmap(VirtW, VirtH, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        int dx = Math.Max(96, (int)Math.Round(g.DpiX)), dy = Math.Max(96, (int)Math.Round(g.DpiY));
+        if (stageBufDpiX != dx || stageBufDpiY != dy) { stageBuffer.SetResolution(dx, dy); stageBufDpiX = dx; stageBufDpiY = dy; }
+        using (Graphics bg = Graphics.FromImage(stageBuffer))
+        {
+            bg.SmoothingMode = SmoothingMode.AntiAlias;
+            bg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            bg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            bg.Clear(Color.FromArgb(238, 239, 242));
+            RenderStage(bg, new Rectangle(0, 0, VirtW, VirtH));
+        }
+        float k = Math.Min(r.Width / (float)VirtW, r.Height / (float)VirtH);
+        stageK = k;
+        int dw = Math.Max(1, (int)Math.Round(VirtW * k)), dh = Math.Max(1, (int)Math.Round(VirtH * k));
+        int dleft = (r.Width - dw) / 2, dtop = (r.Height - dh) / 2;
+        stageOX = dleft; stageOY = dtop;
+        GraphicsState gs = g.Save();
+        using (GraphicsPath clipGp = UiStyle.RoundPath(new Rectangle(0, 0, r.Width, r.Height), 13)) g.SetClip(clipGp);
+        using (Brush bb = new SolidBrush(Color.FromArgb(238, 239, 242))) g.FillRectangle(bb, 0, 0, r.Width, r.Height);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.DrawImage(stageBuffer, new Rectangle(dleft, dtop, dw, dh));
+        g.Restore(gs);
+    }
+
+    private void LayoutPreviewCard()
+    {
+        if (previewCard == null || stage == null || IsDisposed) return;
+        int cw = previewCard.Width, ch = previewCard.Height;
+        if (cw < 100 || ch < 100) return;
+        int m = S(12);
+        int innerW = cw - 2 * m;
+        modeSeg.SetBounds(m, S(10), innerW, S(32));
+
+        int topAfterSeg = 50;
+        if (mode == 4)
+        {
+            int bottomY = ch - 10;
+            int targetPetH = Math.Min(180, Math.Max(122, ch / 3));
+            int stageH = bottomY - (targetPetH + 34) - topAfterSeg;
+            if (stageH < 100) stageH = Math.Max(70, stageH);
+            int rowAy = topAfterSeg + stageH + 4;
+            int pcY = rowAy + 32;
+            int pcH = Math.Max(100, bottomY - pcY);
+            // Re-clamp stageH so pcH is exactly bottomY - pcY (never past card bottom)
+            if (pcY + pcH > bottomY)
+            {
+                pcH = Math.Max(80, bottomY - pcY);
+            }
+            int stW = Math.Min(innerW, (int)Math.Round(stageH * (double)VirtW / VirtH));
+            stW = Math.Max(140, Math.Min(innerW, stW));
+            int stX = m + (innerW - stW) / 2;
+            stage.SetBounds(stX, topAfterSeg, stW, Math.Max(60, rowAy - 4 - topAfterSeg));
+            bDesktopActBtn.Text = "演示一下";
+            bDesktopActBtn.SetBounds(m + innerW - 96, rowAy, 96, 28);
+            lblModeHint.SetBounds(m, rowAy, Math.Max(20, innerW - 106), 28);
+            petStageCard.SetBounds(m, pcY, innerW, pcH);
+            petStageCard.Visible = true;
+
+            lblPetHead.SetBounds(10, 4, Math.Max(40, innerW - 20), 24);
+            lblPetNext.Visible = (pcH >= 150);
+            int nextTop = lblPetNext.Visible ? (pcH - 25) : (pcH - 4);
+            int barsTop = 30;
+            int span = Math.Max(40, nextTop - barsTop - 2);
+            double barStep = span / 4.0;
+            int bh = Math.Max(14, Math.Min(20, (int)barStep - 3));
+            PetStatBar[] pbars = { psHunger, psEnergy, psMood, psXp };
+            for (int i = 0; i < 4; i++)
+                pbars[i].SetBounds(10, barsTop + (int)Math.Round(i * barStep), Math.Max(180, innerW - 20), bh);
+            lblPetNext.SetBounds(10, pcH - 25, Math.Max(40, innerW - 20), 23);
+        }
+        else
+        {
+            petStageCard.Visible = false;
+            int chipRowH = 30;
+            int availBelowTop = ch - topAfterSeg;
+            int rows = (availBelowTop >= 500 ? 3 : (availBelowTop >= 350 ? 2 : 1));
+            int flowH = rows * chipRowH;
+            int bottomReserve = 156 + flowH;
+            int stageH = availBelowTop - bottomReserve;
+            while (stageH < 104 && rows > 1)
+            {
+                rows--; flowH = rows * chipRowH; bottomReserve = 156 + flowH;
+                stageH = availBelowTop - bottomReserve;
+            }
+            if (stageH < 60) stageH = Math.Max(40, stageH);
+            int stW = Math.Min(innerW, (int)Math.Round(stageH * (double)VirtW / VirtH));
+            stW = Math.Max(120, stW);
+            int stX = m + (innerW - stW) / 2;
+            stage.SetBounds(stX, topAfterSeg, stW, stageH);
+
+            int rowAy = topAfterSeg + stageH + 4;
+            lblActTry.Visible = false;
+            bDesktopActBtn.Text = "桌面演示";
+            bDesktopActBtn.SetBounds(m + innerW - 106, rowAy, 106, 28);
+            lblModeHint.SetBounds(m, rowAy, Math.Max(20, innerW - 116), 28);
+
+            int flowY = rowAy + 32;
+            actFlow.SetBounds(m, flowY, innerW, flowH);
+            int cols = Math.Max(4, Math.Min(6, (innerW + 5) / 58));
+            int gapX = 5;
+            int bw = Math.Max(36, (innerW - cols * gapX) / cols);
+            foreach (RoundButton b in actButtons)
+            {
+                b.Size = new Size(bw, 26);
+                b.Margin = new Padding(0, 0, gapX, 4);
+            }
+            for (int i = 0; i < actButtons.Count; i++) actButtons[i].Visible = (i < cols * rows);
+
+            int ctrlY = flowY + flowH + 4;
+            int cellW = 32, cellH = 22, stepX = 34, stepY = 24;
+            foreach (KeyValuePair<string, RoundButton> kv in compassButtons)
+            {
+                int d = int.Parse(kv.Key);
+                int col = 0, row = 0;
+                if (d == 5) { col = 0; row = 0; } else if (d == 4) { col = 1; row = 0; } else if (d == 3) { col = 2; row = 0; }
+                else if (d == 6) { col = 0; row = 1; } else if (d == 2) { col = 2; row = 1; }
+                else if (d == 7) { col = 0; row = 2; } else if (d == 0) { col = 1; row = 2; } else if (d == 1) { col = 2; row = 2; }
+                kv.Value.SetBounds(m + col * stepX, ctrlY + row * stepY, cellW, cellH);
+                kv.Value.Visible = true;
+            }
+            lblDirMid.SetBounds(m + stepX, ctrlY + stepY, cellW, cellH);
+            lblDirMid.Visible = true;
+
+            int rx = m + 114, rw = Math.Max(80, innerW - 114);
+            bPrevF.SetBounds(rx, ctrlY, 26, 24);
+            btnPlayPause.SetBounds(rx + 30, ctrlY, 58, 24);
+            bNextF.SetBounds(rx + 92, ctrlY, 26, 24);
+            lblFrameInfo.SetBounds(rx + 123, ctrlY, Math.Max(40, rw - 123), 24);
+            bPrevF.Visible = true; btnPlayPause.Visible = true; bNextF.Visible = true; lblFrameInfo.Visible = true;
+
+            frameSlider.SetBounds(rx, ctrlY + 34, rw, 22);
+            frameSlider.Visible = true;
+
+            int swGap = 5;
+            int swW = Math.Max(40, (innerW - 3 * swGap) / 4);
+            for (int i = 0; i < speedPills.Count; i++)
+            {
+                speedPills[i].Value.SetBounds(m + i * (swW + swGap), ctrlY + 76, swW, 26);
+                speedPills[i].Value.Visible = true;
+            }
+        }
+        stage.Invalidate();
+    }
+
+    // ---------------- Full responsive relayout ----------------
+    private void PerformFullRelayout()
+    {
+        if (!built || relayingOut || IsDisposed) return;
+        relayingOut = true;
+        try
+        {
+            int cw = ClientSize.Width, ch = ClientSize.Height;
+            int outerM = 22;
+            headerPanel.SetBounds(0, 0, cw, 112);
+            Control iconC = null;
+            foreach (Control c in headerPanel.Controls) if (c is PictureBox) iconC = c;
+            if (iconC != null) iconC.SetBounds(outerM, 12, 44, 44);
+            lblHeaderTitle.SetBounds(outerM + 54, 8, 260, 32);
+            lblHeaderSub.SetBounds(outerM + 54, 42, 300, 22);
+            btnGuideTop.SetBounds(cw - outerM - 116, 14, 116, 36);
+            navSeg.SetBounds(outerM, 68, cw - 2 * outerM, 36);
+
+            int footerH = 58;
+            bottomBar.SetBounds(0, ch - footerH, cw, footerH);
+            footerDivider.SetBounds(0, 0, cw, 1);
+            btnDone.SetBounds(cw - outerM - 112, 11, 112, 36);
+            btnReset.SetBounds(cw - outerM - 112 - 108, 11, 96, 36);
+            lblFooterHint.SetBounds(outerM, 15, Math.Max(80, cw - 2 * outerM - 232), 28);
+            lblFooterCredit.Visible = false;
+
+            int contentY = headerPanel.Height + 8;
+            int contentH = Math.Max(120, ch - footerH - contentY - 10);
+            int previewW = Math.Max(320, Math.Min(400, (int)(cw * 0.32)));
+            int previewX = cw - outerM - previewW;
+            int hostW = Math.Max(300, previewX - outerM - 18);
+            hostPanel.SetBounds(outerM, contentY, hostW, contentH);
+            for (int i = 0; i < pages.Length; i++)
+            {
+                pages[i].Bounds = new Rectangle(0, 0, hostW, contentH);
+            }
+            previewCard.SetBounds(previewX, contentY, previewW, contentH);
+            LayoutPreviewCard();
+
+            for (int pi = 0; pi < pageModels.Length; pi++)
+            {
+                PageModel pm = pageModels[pi];
+                Panel p = pm.Panel;
+                int availPageW = Math.Max(120, p.ClientSize.Width - S(6));
+                int py = 0;
+                for (int bi = 0; bi < pm.Blocks.Count; bi++)
+                {
+                    int used = pm.Blocks[bi](0, py, availPageW);
+                    py += used + S(18);
+                }
+                int totalH = Math.Max(0, py - S(18)) + S(12);
+                p.AutoScrollMinSize = new Size(0, totalH);
+            }
+        }
+        finally { relayingOut = false; }
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        PerformFullRelayout();
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        PerformFullRelayout();
+    }
+
+    private const int WM_DPICHANGED = 0x02E0;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_DPICHANGED)
+        {
+            uint dpi = 96;
+            try { dpi = GetDpiForWindow(this.Handle); } catch { dpi = (uint)(m.WParam.ToInt64() & 0xFFFF); }
+            float newScale = Math.Max(0.75f, dpi / 96f);
+            if (Math.Abs(newScale - dpiScale) > 0.01f)
+            {
+                dpiScale = newScale;
+                PerformFullRelayout();
+            }
+        }
+        base.WndProc(ref m);
+    }
+
+    // Test hooks for responsive verification
+    internal void TestSetOuterSize(int w, int h, bool maximized)
+    {
+        if (maximized) { WindowState = FormWindowState.Maximized; }
+        else { WindowState = FormWindowState.Normal; Size = new Size(w, h); }
+        PerformFullRelayout();
+    }
+
+    internal Panel GetPagePanelForTest(int idx) { return pages[idx]; }
+    internal Form GetGuideInstanceForTest() { return GuideForm.CurrentInstance; }
+
+    private void CollectPanelsRecursive(Control root, List<Panel> outList)
+    {
+        foreach (Control c in root.Controls)
+        {
+            Panel p = c as Panel;
+            if (p != null) outList.Add(p);
+            CollectPanelsRecursive(c, outList);
+        }
+    }
+
+    private bool IsLeafControl(Control c)
+    {
+        if (c is FlowLayoutPanel || c is StageBox) return false;
+        if (c is ModernCard) return true; // ModernCard sub-tiles can sit side by side; top-level ModernCards also don't overlap
+        if (c is Panel) return false;
+        return true;
+    }
+
+    private void AuditVisibleSiblingsInTree(Control root, List<string> details, ref int overlapCount, ref int textClipCount, ref int oobCount, HashSet<string> seen)
+    {
+        List<Panel> containers = new List<Panel>();
+        Panel selfP = root as Panel;
+        if (selfP != null || root is Form) containers.Add(selfP);
+        CollectPanelsRecursive(root, containers);
+        foreach (Panel p in containers)
+        {
+            if (p == null || !IsChainVisible(p)) continue;
+            List<Control> vis = new List<Control>();
+            foreach (Control c in p.Controls) if (IsChainVisible(c)) vis.Add(c);
+            if (p is ModernCard || p is FlowLayoutPanel)
+            {
+                foreach (Control c in vis)
+                {
+                    if (c.Left < -1 || c.Top < -1 || c.Right > p.ClientSize.Width + 1 || c.Bottom > p.ClientSize.Height + 1)
+                    {
+                        string okey = "OOB|" + c.GetHashCode() + "|" + c.Bounds + "|" + p.ClientSize;
+                        if (seen.Add(okey))
+                        {
+                            oobCount++;
+                            details.Add("OUT_OF_BOUNDS in " + p.GetType().Name + ": " + c.GetType().Name + " '" + c.Text + "' " + c.Bounds + " vs parent " + p.ClientSize);
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < vis.Count; i++)
+            {
+                for (int j = i + 1; j < vis.Count; j++)
+                {
+                    Control a = vis[i], b = vis[j];
+                    Rectangle ra = a.Bounds, rb = b.Bounds;
+                    Rectangle inter = Rectangle.Intersect(ra, rb);
+                    if (!inter.IsEmpty && inter.Width > 2 && inter.Height > 2)
+                    {
+                        string key = p.GetType().Name + "|" + a.GetHashCode() + "|" + b.GetHashCode() + "|" + inter;
+                        if (seen.Add(key))
+                        {
+                            overlapCount++;
+                            if (details.Count < 60)
+                                details.Add("OVERLAP in " + p.GetType().Name + ": " + a.GetType().Name + " '" + a.Text + "' " + ra + " <-> " + b.GetType().Name + " '" + b.Text + "' " + rb);
+                        }
+                    }
+                }
+            }
+        }
+        AuditLabelsAndEnd(root, details, ref overlapCount, ref textClipCount, ref oobCount, seen);
+    }
+
+    private void AuditLabelsAndEnd(Control root, List<string> details, ref int overlapCount, ref int textClipCount, ref int oobCount, HashSet<string> seen)
+    {
+        CheckLabelsRecursive(root, details, ref textClipCount);
+    }
+
+    internal string TestAuditLayout(out int overlapCount, out int textClipCount, out int oobCount)
+    {
+        List<string> details = new List<string>();
+        HashSet<string> seen = new HashSet<string>();
+        overlapCount = 0; textClipCount = 0; oobCount = 0;
+        auditedTextWideOnce.Clear();
+        int prevPage = navSeg != null ? navSeg.SelectedIndex : 0;
+        int prevMode = mode;
+        for (int pi = 0; pi < pages.Length; pi++)
+        {
+            SetPageIndex(pi);
+            PerformFullRelayout();
+            AuditVisibleSiblingsInTree(this, details, ref overlapCount, ref textClipCount, ref oobCount, seen);
+        }
+        for (int mm = 0; mm < 5; mm++)
+        {
+            SetPreviewMode(mm);
+            PerformFullRelayout();
+            AuditVisibleSiblingsInTree(this, details, ref overlapCount, ref textClipCount, ref oobCount, seen);
+        }
+        SetPageIndex(Math.Max(0, prevPage));
+        SetPreviewMode(prevMode);
+        PerformFullRelayout();
+        return string.Join(" | ", details.ToArray());
+    }
+
+    private bool IsChainVisible(Control c)
+    {
+        Control cur = c;
+        while (cur != null)
+        {
+            if (!cur.Visible) return false;
+            cur = cur.Parent;
+        }
+        return true;
+    }
+
+    private static readonly HashSet<int> auditedTextWideOnce = new HashSet<int>();
+
+    private void CheckLabelsRecursive(Control root, List<string> details, ref int textClipCount)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (!IsChainVisible(c)) continue;
+            Label l = c as Label;
+            if (l != null && !string.IsNullOrEmpty(l.Text))
+            {
+                if (l.Height < 20 || l == lblPetNext) continue;
+                Size sz = TextRenderer.MeasureText(l.Text, l.Font, new Size(0, 0), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                if (sz.Width > l.Width + 3)
+                {
+                    if (auditedTextWideOnce.Add(l.GetHashCode() ^ (l.Width << 8)))
+                    {
+                        textClipCount++;
+                        if (details.Count < 60) details.Add("TEXT_WIDE '" + l.Text + "' need=" + sz.Width + " have=" + l.Width + " at " + l.Bounds);
+                    }
+                }
+            }
+            RoundButton rb = c as RoundButton;
+            if (rb != null && !string.IsNullOrEmpty(rb.Text))
+            {
+                Size bsz = TextRenderer.MeasureText(rb.Text, rb.Font, new Size(0, 0), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                if (bsz.Width > rb.Width - 2)
+                {
+                    if (auditedTextWideOnce.Add(rb.GetHashCode() ^ (rb.Width << 8)))
+                    {
+                        textClipCount++;
+                        if (details.Count < 60) details.Add("BTN_TEXT_WIDE '" + rb.Text + "' need=" + bsz.Width + " have=" + rb.Width + " at " + rb.Bounds);
+                    }
+                }
+            }
+            CheckLabelsRecursive(c, details, ref textClipCount);
+        }
+    }
+
 
     private void ApplyModeSwitch(int m)
     {
@@ -1701,8 +2343,7 @@ internal class SettingsForm : Form
         if (petStageCard != null) petStageCard.Visible = bioM;
         if (bDesktopActBtn != null)
         {
-            bDesktopActBtn.SetBounds(bioM ? 14 : 128, 294, bioM ? 306 : 192, 28);
-            bDesktopActBtn.Text = bioM ? "让桌面小猫演示当前作息时段" : "让桌面小猫也来一下";
+            bDesktopActBtn.Text = bioM ? "演示一下" : "桌面演示";
         }
         if (bioM) RefreshPetStatsOnly();
         if (m == 3)
@@ -1713,6 +2354,7 @@ internal class SettingsForm : Form
         }
         RefreshCompassAndSpeedHighlights();
         UpdatePlayBtn();
+        LayoutPreviewCard();
     }
 
     private void SetPreviewMode(int m)
@@ -1777,9 +2419,9 @@ internal class SettingsForm : Form
         for (int i = 0; i < actKeyOrder.Length && i < actButtons.Count; i++)
             actButtons[i].ActiveStyle = (mode == 0 && actKeyOrder[i] == curAct);
 
-        lblModeHint.Text = mode == 0 ? "左下圆盘调朝向 · 下方滑块逐帧查看"
-            : (mode == 1 ? "鼠标移入舞台试试 · 移出自动演示"
-            : (mode == 3 ? "按住舞台里小猫的头拖一拖试试" : (mode == 4 ? "按时间切换：陪玩 / 干饭 / 午睡 / 睡觉" : "拍球间隔一调就变 · 实时演示")));
+        lblModeHint.Text = mode == 0 ? "左盘转向 · 滑块逐帧"
+            : (mode == 1 ? "移入舞台逗它"
+            : (mode == 3 ? "按住头拖一拖" : (mode == 4 ? "切换时段看作息" : "拍球节奏实时看")));
     }
 
     private Bitmap[] LoadPreviewFrames(string clip, int dir8)
@@ -1871,7 +2513,7 @@ internal class SettingsForm : Form
             if (idx != lastShownIdx || def.Count != lastShownCount)
             {
                 lastShownIdx = idx; lastShownCount = def.Count;
-                lblFrameInfo.Text = (idx + 1) + " / " + def.Count;
+                lblFrameInfo.Text = (idx + 1) + "/" + def.Count;
                 syncing = true;
                 frameSlider.Maximum = def.Count - 1;
                 frameSlider.SetValueSilent(idx);
@@ -1936,8 +2578,8 @@ internal class SettingsForm : Form
             double vx = (tx - sx) / 0.033;
             sSwingVel += ((-tx * 0.0 + Clamp(-vx * 0.0006 * app.dragSwingScale, -0.5, 0.5) - sSwing) * 34.0 - 4.5 * sSwingVel) * 0.033;
             sx += (tx - sx) * 0.45; sy += (ty - sy) * 0.45;
-            sx = Math.Max(40, Math.Min(stage.Width - 40, sx));
-            sy = Math.Max(58, Math.Min(stage.Height - 32, sy));
+            sx = Math.Max(40, Math.Min(308 - 40, sx));
+            sy = Math.Max(58, Math.Min(212 - 32, sy));
             sLastManual = previewClock;
         }
         else
@@ -1997,8 +2639,8 @@ internal class SettingsForm : Form
             sCurClip = "drag";
             double targetSx = sMouseStageX + sGrabOffX, targetSy = sMouseStageY + sGrabOffY;
             sx += (targetSx - sx) * 0.35; sy += (targetSy - sy) * 0.35;
-            sx = Math.Max(40, Math.Min(stage.Width - 40, sx));
-            sy = Math.Max(58, Math.Min(stage.Height - 32, sy));
+            sx = Math.Max(40, Math.Min(308 - 40, sx));
+            sy = Math.Max(58, Math.Min(212 - 32, sy));
             sSwingVel += ((-sSwing * 34.0) - 4.6 * sSwingVel + (targetSx - sx) * 0.05) * dt;
             sSwing += sSwingVel * dt;
             sLift300 += (42.0 - sLift300) * (1.0 - Math.Exp(-dt / 0.14));
@@ -2013,7 +2655,7 @@ internal class SettingsForm : Form
     {
         double tx, ty;
         bool mouseInside = mode == 1 && ((DateTime.Now - mouseLeaveTime).TotalSeconds < 2.0) && lastMouseInStage.X >= 0
-            && lastMouseInStage.X < stage.Width && lastMouseInStage.Y >= 0 && lastMouseInStage.Y < stage.Height;
+            && lastMouseInStage.X < 308 && lastMouseInStage.Y >= 0 && lastMouseInStage.Y < 212;
         if (mouseInside) { tx = lastMouseInStage.X; ty = lastMouseInStage.Y; }
         else
         {
@@ -2029,8 +2671,8 @@ internal class SettingsForm : Form
         double alpha = 1.0 - Math.Exp(-dt / Math.Max(0.02, tau));
         svx += (desVx - svx) * alpha; svy += (desVy - svy) * alpha;
         sx += svx * dt; sy += svy * dt;
-        sx = Math.Max(45, Math.Min(stage.Width - 45, sx));
-        sy = Math.Max(48, Math.Min(stage.Height - 36, sy));
+        sx = Math.Max(45, Math.Min(308 - 45, sx));
+        sy = Math.Max(48, Math.Min(212 - 36, sy));
 
         double speed = Math.Sqrt(svx * svx + svy * svy);
         if (speed > 20 * zoom)
@@ -2067,7 +2709,7 @@ internal class SettingsForm : Form
         if (idx != lastShownIdx || def.Count != lastShownCount)
         {
             lastShownIdx = idx; lastShownCount = def.Count;
-            lblFrameInfo.Text = (idx + 1) + " / " + def.Count;
+            lblFrameInfo.Text = (idx + 1) + "/" + def.Count;
         }
     }
 
@@ -2172,7 +2814,7 @@ internal class SettingsForm : Form
         if (idx != lastShownIdx || def.Count != lastShownCount)
         {
             lastShownIdx = idx; lastShownCount = def.Count;
-            lblFrameInfo.Text = (idx + 1) + " / " + def.Count;
+            lblFrameInfo.Text = (idx + 1) + "/" + def.Count;
         }
         if (!def.Loop && actClock * def.Speed >= def.Duration) sClipClock = 0;
     }
@@ -2426,9 +3068,10 @@ internal class SettingsForm : Form
             try { cur = ColorTranslator.FromHtml(app.dotColorHex); } catch { }
             for (int i = 0; i < colorSwatches.Length; i++)
             {
-                bool match = colorSwatches[i].BackColor.ToArgb() == cur.ToArgb();
-                colorSwatches[i].FlatAppearance.BorderSize = match ? 3 : 1;
-                colorSwatches[i].FlatAppearance.BorderColor = match ? UiStyle.AccentText : Color.FromArgb(200, 203, 210);
+                Color swc2 = colorSwatches[i].SwColor;
+                bool match = swc2.ToArgb() == cur.ToArgb();
+                colorSwatches[i].IsSelected = match;
+                colorSwatches[i].Invalidate();
             }
         }
         if (checks.ContainsKey("dotEnabled")) checks["dotEnabled"].Checked = app.IsDotCursorOn();
@@ -2453,6 +3096,11 @@ internal class SettingsForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         if (pTimer != null) { pTimer.Stop(); pTimer.Dispose(); pTimer = null; }
+        foreach (Font ff in fontCache.Values) if (ff != null) ff.Dispose();
+        fontCache.Clear();
+        foreach (Image im in ownedImages) if (im != null) im.Dispose();
+        ownedImages.Clear();
+        try { tip.Dispose(); } catch { }
         foreach (Bitmap[] arr in pCache.Values) foreach (Bitmap b in arr) if (b != null) b.Dispose();
         pCache.Clear();
         if (yarnImgs != null) foreach (Bitmap b in yarnImgs) if (b != null) b.Dispose();
@@ -2482,47 +3130,56 @@ internal class PetStatBar : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         if (UiStyleMode == 1)
         {
-            bool compactA = Width < 360;
-            int trackXA = compactA ? 56 : 86;
-            int suffixWA = compactA ? 98 : 108;
-            int trackWA = Math.Max(40, Width - trackXA - suffixWA);
             using (Font cfA = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular))
-                TextRenderer.DrawText(g, Caption, cfA, new Rectangle(0, 0, trackXA - 6, Height),
-                    Color.FromArgb(255, 60, 60, 67), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
-            int ty = (Height - 6) / 2;
-            using (GraphicsPath trk = UiStyle.RoundPath(new Rectangle(trackXA, ty, trackWA, 6), 3))
-            using (SolidBrush tbA = new SolidBrush(Color.FromArgb(24, 0, 0, 0)))
-                g.FillPath(tbA, trk);
-            float ratioA = Math.Max(0, Math.Min(100, Value)) / 100f;
-            if (ratioA > 0)
-            {
-                int fw = Math.Max(6, (int)Math.Round(trackWA * ratioA));
-                using (GraphicsPath fp = UiStyle.RoundPath(new Rectangle(trackXA, ty, fw, 6), 3))
-                using (SolidBrush fbA = new SolidBrush(BarColor))
-                    g.FillPath(fbA, fp);
-            }
             using (Font vfA = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular))
-                TextRenderer.DrawText(g, Suffix, vfA, new Rectangle(trackXA + trackWA + 10, 0, Width - trackXA - trackWA - 10, Height),
+            {
+                int capW = string.IsNullOrEmpty(Caption) ? 0 : TextRenderer.MeasureText(Caption, cfA).Width;
+                int sufW = string.IsNullOrEmpty(Suffix) ? 0 : TextRenderer.MeasureText(Suffix, vfA).Width;
+                int suffixWA = Math.Min((int)(Width * 0.4), Math.Max(40, sufW + 10));
+                int trackXA = Math.Min(Math.Max(48, Width - suffixWA - 44), Math.Max(56, capW + 10));
+                int trackWA = Math.Max(28, Width - trackXA - suffixWA);
+                TextRenderer.DrawText(g, Caption, cfA, new Rectangle(0, 0, Math.Max(10, trackXA - 8), Height),
+                    Color.FromArgb(255, 60, 60, 67), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+                int ty = Math.Max(0, (Height - 6) / 2);
+                using (GraphicsPath trk = UiStyle.RoundPath(new Rectangle(trackXA, ty, trackWA, 6), 3))
+                using (SolidBrush tbA = new SolidBrush(Color.FromArgb(24, 0, 0, 0)))
+                    g.FillPath(tbA, trk);
+                float ratioA = Math.Max(0, Math.Min(100, Value)) / 100f;
+                if (ratioA > 0)
+                {
+                    int fw = Math.Min(trackWA, Math.Max(6, (int)Math.Round(trackWA * ratioA)));
+                    using (GraphicsPath fp = UiStyle.RoundPath(new Rectangle(trackXA, ty, fw, 6), 3))
+                    using (SolidBrush fbA = new SolidBrush(BarColor))
+                        g.FillPath(fbA, fp);
+                }
+                TextRenderer.DrawText(g, Suffix, vfA, new Rectangle(trackXA + trackWA + 8, 0, Math.Max(10, Width - trackXA - trackWA - 8), Height),
                     Color.FromArgb(255, 130, 132, 140), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+            }
             return;
         }
         using (Font cf = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular))
-        using (SolidBrush tb = new SolidBrush(Color.FromArgb(92, 88, 84)))
-            g.DrawString(Caption, cf, tb, new PointF(0, 3));
-        bool compact = Width < 360;
-        int trackX = compact ? 54 : 84;
-        int suffixW = compact ? 96 : 106;
-        int trackW = Math.Max(40, Width - trackX - suffixW);
-        using (SolidBrush track = new SolidBrush(Color.FromArgb(236, 237, 241)))
-            g.FillRectangle(track, trackX, 9, trackW, 10);
-        float ratio = Math.Max(0, Math.Min(100, Value)) / 100f;
-        if (ratio > 0)
+        using (Font vf = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold))
         {
-            using (SolidBrush fill = new SolidBrush(BarColor))
-                g.FillRectangle(fill, trackX, 9, Math.Max(6f, trackW * ratio), 10);
-        }
-        using (Font vf = new Font("Microsoft YaHei UI", compact ? 8f : 8.5f, FontStyle.Bold))
-            TextRenderer.DrawText(g, Suffix, vf, new Rectangle(trackX + trackW + 8, 0, Width - trackX - trackW - 8, Height),
+            int capWc = string.IsNullOrEmpty(Caption) ? 0 : TextRenderer.MeasureText(Caption, cf).Width;
+            int sufWc = string.IsNullOrEmpty(Suffix) ? 0 : TextRenderer.MeasureText(Suffix, vf).Width;
+            int suffixW = Math.Min((int)(Width * 0.4), Math.Max(40, sufWc + 10));
+            int trackX = Math.Min(Math.Max(48, Width - suffixW - 44), Math.Max(54, capWc + 10));
+            int trackW = Math.Max(28, Width - trackX - suffixW);
+            TextRenderer.DrawText(g, Caption, cf, new Rectangle(0, 0, Math.Max(10, trackX - 8), Height),
+                Color.FromArgb(92, 88, 84), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+            int barH = Math.Max(6, Math.Min(10, Height - 4));
+            int ty = Math.Max(0, (Height - barH) / 2);
+            using (SolidBrush track = new SolidBrush(Color.FromArgb(236, 237, 241)))
+                g.FillRectangle(track, trackX, ty, trackW, barH);
+            float ratio = Math.Max(0, Math.Min(100, Value)) / 100f;
+            if (ratio > 0)
+            {
+                int fw = Math.Min(trackW, Math.Max(6, (int)Math.Round(trackW * ratio)));
+                using (SolidBrush fill = new SolidBrush(BarColor))
+                    g.FillRectangle(fill, trackX, ty, fw, barH);
+            }
+            TextRenderer.DrawText(g, Suffix, vf, new Rectangle(trackX + trackW + 8, 0, Math.Max(10, Width - trackX - trackW - 8), Height),
                 Color.FromArgb(90, 84, 78), TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+        }
     }
 }
