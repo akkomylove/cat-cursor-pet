@@ -1697,8 +1697,8 @@ internal class SettingsForm : Form
     private void BuildDragPage(PageModel pm)
     {
         CardModel c1 = NewCard("抓起与松手", 3);
-        AddToggleTo(c1, "dragEnabled", "驻地抓头拖拽", "只在 Ctrl+Shift+左键 放毛线球后的驻地玩耍中生效：光标移到猫头上出现小手掌图标后，按住左键即可拎起；平时跟随鼠标不触发", true);
-        AddToggleTo(c1, "dragHintCursor", "手势小图标", "驻地玩耍悬停猫头时，在光标旁显示纯手势小图标（无文字、不画虚线圈）；移开自动消失", true);
+        AddToggleTo(c1, "dragEnabled", "驻地抓头拖拽", "只在 Ctrl+Shift+左键 放毛线球后的驻地玩耍中生效：光标移到整个猫头（含双耳、额头）出现手掌图标后，按住左键立即拎起（轻点一下则摸头喵一声）；平时跟随鼠标不触发", true);
+        AddToggleTo(c1, "dragHintCursor", "手势小图标", "驻地玩耍悬停猫头时，在光标右侧紧贴显示纯手势小图标（米白张开手掌=可抓，无文字、不画虚线圈）；移开自动消失", true);
         cbDragRelease = new ModernDropdown();
         cbDragRelease.Items.AddRange(new string[] { "歇一会儿再追鼠标", "立即追上鼠标", "原地留守" });
         cbDragRelease.SelectedIndexChanged += delegate
@@ -1717,7 +1717,7 @@ internal class SettingsForm : Form
         RoundButton bStageDemo = MakeBtn("舞台里拖一拖", false, UiStyle.TonalBg, false, delegate { SetPreviewMode(3); }, "在上方实时预览画幕里用鼠标按住小猫拖动");
         AddButtonsRowTo(c2, 36, bStageDemo);
         Label lHint = MakeLabel(c2.Card, "先放球再拎猫", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 24, ContentAlignment.MiddleLeft);
-        tip.SetToolTip(lHint, "平时小猫跟手鼠标时不会触发抓头或定身；按 Ctrl+Shift+左键 放下毛线球让猫玩球后，把鼠标移到猫头上，出现小手掌图标即可按住左键拎起。毛线球周围一圈是保护区，方便你点球收回。按住毛线球拖动还能抛球玩，原地单击球收回。");
+        tip.SetToolTip(lHint, "平时小猫跟手鼠标时不会触发抓头或定身；按 Ctrl+Shift+左键 放下毛线球让猫玩球后，把鼠标移到整个猫头（含耳朵和头顶）就会出现小手掌图标并定身等你抓：按住左键立即拎起（抓着的位置跟着手走），原地轻点一下则摸头喵一声继续玩球。只有正点在毛线球球体上才操作球（按住拖动抛球、原地单击收回），球周围不再有大范围禁抓圈。");
         c2.Rows.Add(delegate(int x, int y, int w)
         {
             lHint.SetBounds(x, y, w, S(26));

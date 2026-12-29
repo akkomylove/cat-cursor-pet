@@ -840,7 +840,7 @@ class HandHintOverlay : Form
     {
         if (disposedOverlay || IsDisposed) return;
         float k = (float)Math.Max(0.85, Math.Min(1.8, dpiFactor));
-        int w = (int)Math.Round(38 * k), h = (int)Math.Round(38 * k);
+        int w = (int)Math.Round(34 * k), h = (int)Math.Round(34 * k);
         EnsureDib(w, h);
         using (Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
         {
@@ -849,22 +849,7 @@ class HandHintOverlay : Form
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                float pad = 3f * k;
-                RectangleF pill = new RectangleF(pad, pad, w - 2 * pad, h - 2 * pad);
-                float r = pill.Height * 0.42f;
-                using (GraphicsPath sp = GdiPathHelper.RoundRect(new RectangleF(pill.X + 0.5f, pill.Y + 2f * k, pill.Width, pill.Height), r))
-                using (SolidBrush sb = new SolidBrush(Color.FromArgb(34, 0, 0, 0))) g.FillPath(sb, sp);
-                using (GraphicsPath pp = GdiPathHelper.RoundRect(pill, r))
-                using (SolidBrush pb = new SolidBrush(state == 2 ? GroundTheme.Amber : Color.FromArgb(250, 249, 246)))
-                    g.FillPath(pb, pp);
-                using (GraphicsPath pp = GdiPathHelper.RoundRect(pill, r))
-                using (Pen lp = new Pen(Color.FromArgb(38, 5, 5, 5), 1f)) g.DrawPath(lp, pp);
-
-                // Pure icon badge: no text at all
-                float hs = k * 0.98f;
-                float hx = pill.X + (pill.Width - 24f * hs) * 0.5f - 0.5f * k;
-                float hy = pill.Y + (pill.Height - 25f * hs) * 0.5f - 1.2f * k;
-                DrawHandIcon(g, hx, hy, hs, state == 2);
+                DrawBadgeCapsule(g, k, state);
             }
 
             BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
@@ -900,10 +885,12 @@ class HandHintOverlay : Form
         if (dibBits != IntPtr.Zero) Marshal.Copy(pxBuf, 0, dibBits, pxBuf.Length);
 
         Rectangle vb = SystemInformation.VirtualScreen;
-        int px = mx + (int)(16 * k), py = my + (int)(18 * k);
-        if (px + w > vb.Right - 2) px = mx - w - (int)(10 * k);
-        if (py + h > vb.Bottom - 2) py = my - h - (int)(10 * k);
-        if (px < vb.Left) px = vb.Left + 2;
+        int gap = (int)Math.Round(40 * k);
+        int px = mx + gap, py = my - h / 2;
+        if (px + w > vb.Right - 2) px = mx - w - gap;
+        if (py < vb.Top + 2) py = vb.Top + 2;
+        if (py + h > vb.Bottom - 2) py = vb.Bottom - h - 2;
+        if (px < vb.Left + 2) px = vb.Left + 2;
 
         Native.POINT ptDst = new Native.POINT { X = px, Y = py };
         Native.SIZE size = new Native.SIZE { cx = w, cy = h };
@@ -920,43 +907,142 @@ class HandHintOverlay : Form
         shown = false;
     }
 
+    private static void DrawBadgeCapsule(Graphics g, float k, int state)
+    {
+        float w = (float)Math.Round(34 * k), h = (float)Math.Round(34 * k);
+        float pad = 3f * k;
+        RectangleF pill = new RectangleF(pad, pad, w - 2 * pad, h - 2 * pad);
+        float r = pill.Height * 0.44f;
+        using (GraphicsPath sp = GdiPathHelper.RoundRect(new RectangleF(pill.X + 0.5f, pill.Y + 2f * k, pill.Width, pill.Height), r))
+        using (SolidBrush sb = new SolidBrush(Color.FromArgb(34, 0, 0, 0))) g.FillPath(sb, sp);
+        using (GraphicsPath pp = GdiPathHelper.RoundRect(pill, r))
+        using (SolidBrush pb = new SolidBrush(state == 2 ? GroundTheme.Amber : Color.FromArgb(250, 249, 246)))
+            g.FillPath(pb, pp);
+        using (GraphicsPath pp = GdiPathHelper.RoundRect(pill, r))
+        using (Pen lp = new Pen(Color.FromArgb(40, 5, 5, 5), 1f)) g.DrawPath(lp, pp);
+
+        // Pure icon badge: no text at all
+        float hs = k * 0.98f;
+        float hx = pill.X + pill.Width * 0.5f - (state == 2 ? 12.2f : 11.4f) * hs;
+        float hy = pill.Y + pill.Height * 0.5f - (state == 2 ? 10.5f : 11.8f) * hs;
+        DrawHandIcon(g, hx, hy, hs, state == 2);
+    }
+
+    internal static void RenderBadgePreview(int state, string outPath)
+    {
+        int side = 204; // 6x of 34px badge
+        using (Bitmap bmp = new Bitmap(side, side, PixelFormat.Format32bppArgb))
+        {
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.FromArgb(235, 236, 238));
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                GraphicsState st = g.Save();
+                g.ScaleTransform(6f, 6f);
+                DrawBadgeCapsule(g, 1f, state);
+                g.Restore(st);
+            }
+            bmp.Save(outPath, System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+
+    private static GraphicsPath MakeRotCapsule(float cx, float cy, float len, float thick, float deg)
+    {
+        using (GraphicsPath raw = GdiPathHelper.RoundRect(new RectangleF(-len * 0.5f, -thick * 0.5f, len, thick), thick * 0.5f))
+        {
+            double rad = deg * Math.PI / 180.0;
+            double ca = Math.Cos(rad), sa = Math.Sin(rad);
+            PointF[] src = raw.PathPoints;
+            PointF[] dst = new PointF[src.Length];
+            for (int i = 0; i < src.Length; i++)
+            {
+                double lx = src[i].X, ly = src[i].Y;
+                dst[i] = new PointF((float)(lx * ca - ly * sa + cx), (float)(lx * sa + ly * ca + cy));
+            }
+            return new GraphicsPath(dst, raw.PathTypes, FillMode.Winding);
+        }
+    }
+
+    private static GraphicsPath MakeSegCapsule(float x1, float y1, float x2, float y2, float thick)
+    {
+        double dx = x2 - x1, dy = y2 - y1;
+        double L = Math.Sqrt(dx * dx + dy * dy);
+        if (L < 0.01) L = 0.01;
+        double phi = Math.Atan2(dy, dx);
+        double r = thick * 0.5;
+        System.Collections.Generic.List<PointF> pts = new System.Collections.Generic.List<PointF>();
+        for (int i = 0; i <= 10; i++)
+        {
+            double a = (phi - Math.PI * 0.5) + Math.PI * i / 10.0;
+            pts.Add(new PointF((float)(x2 + Math.Cos(a) * r), (float)(y2 + Math.Sin(a) * r)));
+        }
+        for (int i = 0; i <= 10; i++)
+        {
+            double a = (phi + Math.PI * 0.5) + Math.PI * i / 10.0;
+            pts.Add(new PointF((float)(x1 + Math.Cos(a) * r), (float)(y1 + Math.Sin(a) * r)));
+        }
+        GraphicsPath p = new GraphicsPath(FillMode.Winding);
+        p.AddPolygon(pts.ToArray());
+        p.CloseFigure();
+        return p;
+    }
+
+    // Two-pass union silhouette: pass 1 fills + thick-strokes every part in ink (outer silhouette),
+    // pass 2 fills + thin-strokes every part in fill color (covers inner boundaries, leaves clean outer ink ring, zero internal seam lines).
+    private static void FillUnionParts(Graphics g, System.Collections.Generic.List<GraphicsPath> parts, Color fillColor, float s, float inkW = 4.4f, float fillW = 2.4f)
+    {
+        using (SolidBrush inkB = new SolidBrush(GroundTheme.Ink))
+        using (Pen inkP = new Pen(GroundTheme.Ink, inkW * s) { LineJoin = LineJoin.Round })
+        using (SolidBrush fillB = new SolidBrush(fillColor))
+        using (Pen fillP = new Pen(fillColor, fillW * s) { LineJoin = LineJoin.Round })
+        {
+            foreach (GraphicsPath p in parts) { g.FillPath(inkB, p); g.DrawPath(inkP, p); }
+            foreach (GraphicsPath p in parts) { g.FillPath(fillB, p); g.DrawPath(fillP, p); }
+        }
+        foreach (GraphicsPath p in parts) p.Dispose();
+    }
+
     private static void DrawHandIcon(Graphics g, float x, float y, float s, bool grabbing)
     {
-        // Clean cartoon hand: palm + four finger capsules + thumb, crisp outline
-        using (SolidBrush fill = new SolidBrush(Color.FromArgb(255, 253, 246)))
-        using (Pen pen = new Pen(GroundTheme.Ink, 1.5f * s) { LineJoin = LineJoin.Round })
+        Color cream = Color.FromArgb(255, 253, 246);
+        if (!grabbing)
         {
-            if (!grabbing)
+            // Open hand (palm facing viewer, thumb splayed up-left): 4 spread fingers with clear notches between tips
+            System.Collections.Generic.List<GraphicsPath> parts = new System.Collections.Generic.List<GraphicsPath>();
+            parts.Add(GdiPathHelper.RoundRect(new RectangleF(x + 4.4f * s, y + 10.2f * s, 17.2f * s, 11.2f * s), 4.2f * s));
+            parts.Add(MakeSegCapsule(x + 5.4f * s, y + 12.8f * s, x + 4.7f * s, y + 7.2f * s, 3.0f * s));  // pinky
+            parts.Add(MakeSegCapsule(x + 10.4f * s, y + 12.4f * s, x + 10.0f * s, y + 4.5f * s, 3.0f * s));  // ring
+            parts.Add(MakeSegCapsule(x + 15.4f * s, y + 12.4f * s, x + 15.2f * s, y + 3.6f * s, 3.0f * s));  // middle
+            parts.Add(MakeSegCapsule(x + 20.4f * s, y + 12.8f * s, x + 20.8f * s, y + 5.4f * s, 3.0f * s));  // index
+            parts.Add(MakeSegCapsule(x + 5.8f * s, y + 15.8f * s, x + 2.0f * s, y + 11.2f * s, 3.4f * s));   // thumb
+            FillUnionParts(g, parts, cream, s, 3.2f, 1.0f);
+        }
+        else
+        {
+            // Gripping fist (back of hand): rounded palm body + 4 knuckle bumps merged cleanly, thumb curled across front
+            System.Collections.Generic.List<GraphicsPath> parts = new System.Collections.Generic.List<GraphicsPath>();
+            parts.Add(GdiPathHelper.RoundRect(new RectangleF(x + 4.6f * s, y + 6.4f * s, 15.2f * s, 14.8f * s), 4.8f * s));
+            parts.Add(GdiPathHelper.RoundRect(new RectangleF(x + 5.0f * s, y + 4.4f * s, 3.6f * s, 6.5f * s), 1.8f * s));
+            parts.Add(GdiPathHelper.RoundRect(new RectangleF(x + 8.6f * s, y + 3.9f * s, 3.7f * s, 7f * s), 1.85f * s));
+            parts.Add(GdiPathHelper.RoundRect(new RectangleF(x + 12.3f * s, y + 4.2f * s, 3.6f * s, 6.7f * s), 1.8f * s));
+            parts.Add(GdiPathHelper.RoundRect(new RectangleF(x + 15.9f * s, y + 5.1f * s, 3.4f * s, 6.2f * s), 1.7f * s));
+            FillUnionParts(g, parts, cream, s);
+
+            // Three short finger separation creases
+            using (Pen crease = new Pen(Color.FromArgb(215, 76, 76, 74), 1.15f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
-                // palm
-                using (GraphicsPath p = GdiPathHelper.RoundRect(new RectangleF(x + 5f * s, y + 10f * s, 14f * s, 13f * s), 4f * s)) { g.FillPath(fill, p); }
-                // four fingers (index to pinky)
-                float[] fx = { 5f, 8.6f, 12.2f, 15.6f };
-                float[] fy = { 1.5f, 0.5f, 1.8f, 4.0f };
-                for (int i = 0; i < 4; i++)
-                    using (GraphicsPath p = GdiPathHelper.RoundRect(new RectangleF(x + fx[i] * s, y + fy[i] * s, 3.4f * s, (11f - fy[i] * 0.6f) * s), 1.7f * s)) { g.FillPath(fill, p); }
-                // thumb rotated capsule
-                GraphicsState st = g.Save();
-                g.TranslateTransform(x + 6f * s, y + 13f * s);
-                g.RotateTransform(-32f);
-                using (GraphicsPath tp = GdiPathHelper.RoundRect(new RectangleF(-8.5f * s, -1.7f * s, 8.5f * s, 3.6f * s), 1.8f * s)) { g.FillPath(fill, tp); g.DrawPath(pen, tp); }
-                g.Restore(st);
-                // palm outline over finger bases for clean silhouette
-                using (GraphicsPath pp = GdiPathHelper.RoundRect(new RectangleF(x + 5f * s, y + 9.5f * s, 14f * s, 13.5f * s), 4f * s)) { g.DrawPath(pen, pp); }
+                g.DrawLine(crease, x + 8.5f * s, y + 7.4f * s, x + 8.5f * s, y + 11.4f * s);
+                g.DrawLine(crease, x + 12.1f * s, y + 7.4f * s, x + 12.1f * s, y + 11.4f * s);
+                g.DrawLine(crease, x + 15.7f * s, y + 7.6f * s, x + 15.7f * s, y + 11.4f * s);
             }
-            else
+            // Thumb curled horizontally over lower-left knuckles
+            using (GraphicsPath tp = MakeRotCapsule(x + 8.0f * s, y + 14.6f * s, 11.6f * s, 4.4f * s, -8f))
+            using (SolidBrush fb = new SolidBrush(cream))
+            using (Pen tpPen = new Pen(GroundTheme.Ink, 1.35f * s) { LineJoin = LineJoin.Round })
             {
-                // closed grabbing fist
-                using (GraphicsPath p = GdiPathHelper.RoundRect(new RectangleF(x + 5f * s, y + 5f * s, 14.5f * s, 17f * s), 4.5f * s)) { g.FillPath(fill, p); g.DrawPath(pen, p); }
-                using (Pen inner = new Pen(Color.FromArgb(120, 76, 76, 74), 1.1f * s))
-                {
-                    for (int i = 1; i < 4; i++) g.DrawLine(inner, x + (5f + i * 3.6f) * s, y + 6f * s, x + (5f + i * 3.6f) * s, y + 12.5f * s);
-                }
-                GraphicsState st = g.Save();
-                g.TranslateTransform(x + 8f * s, y + 14f * s);
-                g.RotateTransform(12f);
-                using (GraphicsPath tp = GdiPathHelper.RoundRect(new RectangleF(-5f * s, -1.8f * s, 9.5f * s, 4f * s), 2f * s)) { g.FillPath(fill, tp); g.DrawPath(pen, tp); }
-                g.Restore(st);
+                g.FillPath(fb, tp);
+                g.DrawPath(tpPen, tp);
             }
         }
     }

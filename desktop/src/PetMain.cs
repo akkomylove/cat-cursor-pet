@@ -135,9 +135,14 @@ internal class PetAppContext : ApplicationContext
     internal double dragStayRadius = 300;
     internal bool dragging = false;
     private bool dragPending = false, swallowDragLeftUp = false, pendingHeadPat = false;
+    private long dragPendingStartMs = 0;
     internal bool testHoldDragButton = false;
     private double dragTargetX = 0, dragTargetY = 0;
     private double dragGrabDx = 0, dragGrabDy = 0, dragStartMx = 0, dragStartMy = 0;
+    private double prevDragMx = 0, prevDragMy = 0;
+    private double dragGrabRelVX = 0, dragGrabRelVY = 0, dragWantVX = 0, dragWantVY = 0, dragDemoOrigVX = 0, dragDemoOrigVY = 0;
+    private readonly object headBoxLock = new object();
+    private readonly Dictionary<string, float[]> headBoxCache = new Dictionary<string, float[]>();
     private double swingAngle = 0, swingVel = 0, liftHeightPx = 0, landSquashClock = 0;
     private bool stayPutActive = false; private double stayPutX = 0, stayPutY = 0;
     private int cursorHintState = 0;
@@ -960,6 +965,20 @@ internal class PetAppContext : ApplicationContext
         return Native.CallNextHookEx(kbHookHandle, nCode, wParam, lParam);
     }
 
+    private Native.POINT GetEffectiveCursorPos()
+    {
+        Native.POINT p;
+        Native.GetCursorPos(out p);
+        if (testVirtualMouse) { p.X = (int)Math.Round(vmCursorX); p.Y = (int)Math.Round(vmCursorY); }
+        return p;
+    }
+
+    private void SetTestCursor(double x, double y)
+    {
+        if (testVirtualMouse) { vmCursorX = x; vmCursorY = y; }
+        else Native.SetCursorPos((int)Math.Round(x), (int)Math.Round(y));
+    }
+
     private bool IsYarnHotkeyHeld()
     {
         if (testForceCtrlShift) return true;
@@ -967,6 +986,8 @@ internal class PetAppContext : ApplicationContext
     }
 
     private volatile bool origAutoTestIsolate = false;
+    private volatile bool testVirtualMouse = false;
+    private double vmCursorX = 0, vmCursorY = 0;
     private bool inSyntheticHookCall = false;
 
     private IntPtr LowLevelMouseCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -1001,13 +1022,23 @@ internal class PetAppContext : ApplicationContext
                     lastBtnMs = Environment.TickCount;
                     return (IntPtr)1;
                 }
-                if (yarnMode && dragEnabled && catVisible && headHoverActive && (portalFx == null || !portalFx.Active) && HitCatHead(mx, my))
+                if (yarnMode && dragEnabled && catVisible && !dragging && !dragPending &&
+                    (testVirtualMouse || ((GetAsyncKeyState(0x11) & 0x8000) == 0 && (GetAsyncKeyState(0x12) & 0x8000) == 0)) &&
+                    (portalFx == null || !portalFx.Active) && HitCatHead(mx, my))
                 {
-                    // Grab cat by its head: swallow click pair so desktop icons/windows underneath never get clicked
-                    swallowDragLeftUp = true; dragPending = true;
+                    // Grab cat by its head: swallow click pair so desktop icons/windows underneath never get clicked.
+                    // Judge solely by fresh geometry HitCatHead(mx,my) (no stale headHoverActive gate).
+                    double vcx0, vcy0, vrx0, vry0;
+                    GetCurrentVisualHeadBox(out vcx0, out vcy0, out vrx0, out vry0);
+                    double hcx0 = lastRenderWinX + vcx0 * s, hcy0 = lastRenderWinY + vcy0 * s;
+                    dragGrabRelVX = Clamp(mx - hcx0, -16.0 * s, 16.0 * s);
+                    dragGrabRelVY = Clamp(my - hcy0, -14.0 * s, 14.0 * s);
                     dragStartMx = mx; dragStartMy = my;
+                    dragPendingStartMs = Environment.TickCount;
+                    swallowDragLeftUp = true; dragPending = true;
                     dragGrabDx = posX - mx; dragGrabDy = posY - my;
                     leftDown = false; pendingPaw = 0; stayPutActive = false;
+                    pendingHeadPat = false;
                     return (IntPtr)1;
                 }
                 lastBtnMs = Environment.TickCount;
@@ -1060,79 +1091,242 @@ internal class PetAppContext : ApplicationContext
 
     internal void GetHeadCanvasCenter(out double hx, out double hy)
     {
-        double rx, ry;
-        GetHeadAnchorAndRadii(out hx, out hy, out rx, out ry);
+        double cx, cy, rx, ry;
+        GetCurrentVisualHeadBox(out cx, out cy, out rx, out ry);
+        hx = cx; hy = cy;
     }
 
     private void GetHeadAnchorAndRadii(out double hx, out double hy, out double rxOut, out double ryOut)
     {
-        ClipDef cur = Clips.All.ContainsKey(curClip) ? Clips.All[curClip] : Clips.All["idle"];
-        int d8Now = ((int)Math.Round(heading / (Math.PI / 4.0)) % 8 + 8) % 8;
-        int ndir = cur.NDirs == 4 ? (d8Now & ~1) : d8Now;
-        double localT = clipClock * cur.Speed;
-        double phase = cur.Loop ? ((localT % cur.Duration + cur.Duration) % cur.Duration) / cur.Duration : Math.Min(0.9999, Math.Max(0.0, localT / cur.Duration));
-        int idx = (int)(phase * cur.Count);
-        if (idx < 0) idx = 0; if (idx >= cur.Count) idx = cur.Count - 1;
-        float fx = 150f, fy = 185f, frx = 27f, fry = 25f;
+        double cx, cy, rx, ry;
+        GetCurrentVisualHeadBox(out cx, out cy, out rx, out ry);
+        hx = cx; hy = cy; rxOut = rx; ryOut = ry;
+    }
 
-        if (curClip == "drag")
+    private void GetFrameIndexInfo(string clip, out int ndir, out int idx, out int baseIdx)
+    {
+        ClipDef cur = Clips.All.ContainsKey(clip) ? Clips.All[clip] : Clips.All["idle"];
+        int d8Now = ((int)Math.Round(heading / (Math.PI / 4.0)) % 8 + 8) % 8;
+        ndir = cur.NDirs == 4 ? (d8Now & ~1) : d8Now;
+        double dur = cur.Duration > 0.01 ? cur.Duration : 1.0;
+        double localT = clipClock * cur.Speed;
+        double phase = cur.Loop ? ((localT % dur + dur) % dur) / dur : Math.Min(0.9999, Math.Max(0.0, localT / dur));
+        idx = (int)(phase * cur.Count);
+        if (idx < 0) idx = 0; if (idx >= cur.Count) idx = cur.Count - 1;
+        baseIdx = Math.Min(19, Math.Max(0, (idx * 20) / Math.Max(1, cur.Count)));
+    }
+
+    // Thread-safe (usable from mouse hook thread): reads cache under short lock; falls back to anchor formula without touching GDI/frameCache.
+    private void GetCurrentVisualHeadBox(out double cx, out double cy, out double rx, out double ry)
+    {
+        int ndir, idx, baseIdx;
+        GetFrameIndexInfo(curClip, out ndir, out idx, out baseIdx);
+        GetVisualBoxCached(curClip, ndir, idx, out cx, out cy, out rx, out ry);
+    }
+
+    private void GetVisualBoxCached(string clip, int ndir, int idx, out double cx, out double cy, out double rx, out double ry)
+    {
+        string key = coat + "|" + clip + "|" + ndir + "|" + idx;
+        float[] v = null;
+        lock (headBoxLock) { if (!headBoxCache.TryGetValue(key, out v)) v = null; }
+        if (v != null) { cx = v[0]; cy = v[1]; rx = v[2]; ry = v[3]; return; }
+        // Formula fallback (close to visual head: slightly above bone pivot near jaw/neck)
+        float hx = 150f, hy = 165f, hrx = 28f, hry = 32f;
+        HeadAnchors.TryGet(clip, ndir, idx, out hx, out hy, out hrx, out hry);
+        cx = hx; cy = hy - hry * 0.58;
+        rx = Clamp(hrx * 1.22, 25.0, 44.0);
+        ry = Clamp(hry * 1.08, 25.0, 45.0);
+    }
+
+    // UI thread only: compute & cache exact alpha-derived head ellipse for the currently rendered sprite (and drag's walk base frame).
+    private void WarmHeadBoxCacheForCurrentFrame()
+    {
+        try
         {
-            int baseIdx = (idx * 20) / Math.Max(1, cur.Count);
-            if (baseIdx > 19) baseIdx = 19;
-            int wd8 = ((ndir % 8) + 8) % 8;
-            float bx = 150f, by = 190f, brx = 27f, bry = 25f;
-            if (HeadAnchors.TryGet("walk", wd8, baseIdx, out bx, out by, out brx, out bry))
+            int ndir, idx, baseIdx;
+            GetFrameIndexInfo(curClip, out ndir, out idx, out baseIdx);
+            EnsureVisualBoxExact(curClip, ndir, idx);
+            if (curClip == "drag")
             {
-                float sq = 1f;
-                if (landSquashClock > 0)
-                {
-                    float k = (float)(1.0 - landSquashClock / 0.42);
-                    sq = (float)(1.0 - 0.16 * Math.Sin(Math.PI * k));
-                }
-                double lift = liftHeightPx;
-                double th = swingAngle;
-                double tx = bx - 150.0, ty = (by - 118.0) * sq;
-                double ca = Math.Cos(th), sa = Math.Sin(th);
-                fx = (float)(150.0 + tx * ca - ty * sa);
-                fy = (float)((118.0 - lift) + tx * sa + ty * ca);
-                float hr = (float)Math.Sqrt(Math.Max(0.0, frx * frx * (1f + sq) * 0.5));
-                frx = hr; fry = (float)(hr * sq);
+                int wd8 = ((ndir % 8) + 8) % 8;
+                EnsureVisualBoxExact("walk", wd8, baseIdx);
             }
+        }
+        catch { }
+    }
+
+    private void EnsureVisualBoxExact(string clip, int ndir, int idx)
+    {
+        string key = coat + "|" + clip + "|" + ndir + "|" + idx;
+        lock (headBoxLock) { if (headBoxCache.ContainsKey(key)) return; }
+
+        float[] result = ComputeExactVisualBox(clip, ndir, idx);
+        lock (headBoxLock)
+        {
+            if (headBoxCache.Count > 600) headBoxCache.Clear();
+            headBoxCache[key] = result;
+        }
+    }
+
+    private float[] ComputeExactVisualBox(string clip, int ndir, int idx)
+    {
+        float hx = 150f, hy = 165f, hrx = 28f, hry = 32f;
+        HeadAnchors.TryGet(clip, ndir, idx, out hx, out hy, out hrx, out hry);
+
+        Bitmap bmp = null;
+        Bitmap[] arr = GetClipFrames(clip, ndir);
+        if (arr != null && idx >= 0 && idx < arr.Length) bmp = arr[idx];
+        if (bmp == null)
+        {
+            return new float[] { hx, (float)(hy - hry * 0.58), (float)Clamp(hrx * 1.22, 25.0, 44.0), (float)Clamp(hry * 1.08, 25.0, 45.0) };
+        }
+
+        int W = bmp.Width, H = bmp.Height;
+        BitmapData bd = null;
+        byte[] raw = null;
+        try
+        {
+            Rectangle r0 = new Rectangle(0, 0, W, H);
+            bd = bmp.LockBits(r0, ImageLockMode.ReadOnly, bmp.PixelFormat);
+            int stride = bd.Stride;
+            int bpp = System.Drawing.Image.GetPixelFormatSize(bmp.PixelFormat) / 8;
+            raw = new byte[stride * H];
+            Marshal.Copy(bd.Scan0, raw, 0, raw.Length);
+            if (bpp < 4)
+            {
+                // Should never happen for baked 32bpp cat sprites; safe fallback
+                return new float[] { hx, (float)(hy - hry * 0.58), (float)Clamp(hrx * 1.22, 25.0, 44.0), (float)Clamp(hry * 1.08, 25.0, 45.0) };
+            }
+            stride = bd.Stride;
+
+            // Recompute opaque per pixel in logical 300x300 grid for crisp consistency
+            bool[,] op = new bool[300, 300];
+            for (int ly = 0; ly < 300; ly++)
+            {
+                int sy = Math.Min(H - 1, (int)(ly * H / 300.0));
+                int ro = sy * stride;
+                for (int lx = 0; lx < 300; lx++)
+                {
+                    int sx = Math.Min(W - 1, (int)(lx * W / 300.0));
+                    op[lx, ly] = raw[ro + sx * bpp + 3] > 50;
+                }
+            }
+
+            // 1) Top of head via contiguous upward scan from anchor hy, stopping at >=6px vertical gap (skips MEOW!/Zzz bubbles)
+            int x0b = Math.Max(0, (int)Math.Round(hx - hrx * 0.42));
+            int x1b = Math.Min(299, (int)Math.Round(hx + hrx * 0.42));
+            int need = Math.Max(2, (x1b - x0b + 1) / 5);
+            bool[] rowOk = new bool[300];
+            for (int y = 0; y < 300; y++)
+            {
+                int cnt = 0;
+                for (int x = x0b; x <= x1b; x++) if (op[x, y]) cnt++;
+                rowOk[y] = cnt >= need;
+            }
+            int yStart = Math.Max(0, Math.Min(299, (int)Math.Round(hy)));
+            int stopY = Math.Max(0, yStart - 88);
+            int lastGood = yStart, yy = yStart;
+            while (yy >= stopY)
+            {
+                if (rowOk[yy]) { lastGood = yy; yy--; }
+                else
+                {
+                    int gs = yy;
+                    while (yy >= stopY && !rowOk[yy]) yy--;
+                    int gapLen = gs - yy;
+                    if (gapLen >= 6 || yy < stopY) break;
+                    lastGood = yy;
+                }
+            }
+            double topY = lastGood;
+            if (topY > hy - 16) topY = hy - 26;
+            double botY = hy + hry * 0.38;
+
+            // 2) Horizontal span across head vertical band (excluding tail far outside hx +- hrx*1.32)
+            int loY = Math.Max(0, (int)Math.Floor(topY));
+            int hiY = Math.Min(299, (int)Math.Round(Math.Max(topY + 10, hy + hry * 0.2)));
+            int[] hist = new int[300];
+            int total = 0;
+            int bandMinX = Math.Max(0, (int)Math.Round(hx - hrx * 1.32));
+            int bandMaxX = Math.Min(299, (int)Math.Round(hx + hrx * 1.32));
+            for (int y = loY; y <= hiY; y++)
+                for (int x = bandMinX; x <= bandMaxX; x++)
+                    if (op[x, y]) { hist[x]++; total++; }
+
+            double x0 = hx - hrx, x1 = hx + hrx;
+            if (total > 0)
+            {
+                int c = 0, px0 = bandMinX, px1 = bandMaxX;
+                int t1 = Math.Max(1, (int)Math.Round(total * 0.01)), t99 = Math.Max(t1, (int)Math.Round(total * 0.99));
+                for (int x = bandMinX; x <= bandMaxX; x++)
+                {
+                    c += hist[x];
+                    if (px0 == bandMinX && c >= t1) px0 = x;
+                    if (c >= t99) { px1 = x; break; }
+                }
+                x0 = Math.Max(hx - hrx * 1.3, px0);
+                x1 = Math.Min(hx + hrx * 1.3, px1);
+            }
+            double cx = (x0 + x1) * 0.5, cy = (topY + botY) * 0.5;
+            double rx = Clamp((x1 - x0) * 0.5 + 3.0, 25.0, 44.0);
+            double ry = Clamp((botY - topY) * 0.5 + 3.0, 25.0, 48.0);
+            return new float[] { (float)cx, (float)cy, (float)rx, (float)ry };
+        }
+        catch
+        {
+            return new float[] { hx, (float)(hy - hry * 0.58), (float)Clamp(hrx * 1.22, 25.0, 44.0), (float)Clamp(hry * 1.08, 25.0, 45.0) };
+        }
+        finally { if (bd != null) bmp.UnlockBits(bd); }
+    }
+
+    // Screen position of the drawn visual head center (exact match with RenderFrame / DrawProcedural placement)
+    private void GetDrawnVisualHeadScreenPos(out double sx, out double sy)
+    {
+        if (curClip == "drag" && Clips.All.ContainsKey("drag"))
+        {
+            int ndir, idx, baseIdx;
+            GetFrameIndexInfo("drag", out ndir, out idx, out baseIdx);
+            int wd8 = ((ndir % 8) + 8) % 8;
+            double vcx, vcy, vrx, vry;
+            GetVisualBoxCached("walk", wd8, baseIdx, out vcx, out vcy, out vrx, out vry);
+            double sq = 1.0;
+            if (landSquashClock > 0)
+            {
+                double k = 1.0 - landSquashClock / 0.42;
+                sq = 1.0 - 0.16 * Math.Sin(Math.PI * k);
+            }
+            double th = swingAngle, ca = Math.Cos(th), sa = Math.Sin(th);
+            double tx = vcx - 150.0, ty = (vcy - 118.0) * sq;
+            double vfx = 150.0 + tx * ca - ty * sa;
+            double vfy = (118.0 - liftHeightPx) + tx * sa + ty * ca;
+            sx = lastRenderWinX + vfx * s;
+            sy = lastRenderWinY + vfy * s;
         }
         else
         {
-            float thx, thy, trx, tryy;
-            if (HeadAnchors.TryGet(curClip, ndir, idx, out thx, out thy, out trx, out tryy))
-            {
-                fx = thx; fy = thy; frx = trx; fry = tryy;
-                if (curClip == "leap" && leapLiftPx > 0) fy -= (float)(leapLiftPx / Math.Max(0.3, s));
-            }
+            double cx, cy, rx, ry;
+            GetCurrentVisualHeadBox(out cx, out cy, out rx, out ry);
+            sx = lastRenderWinX + cx * s;
+            sy = lastRenderWinY + cy * s - (curClip == "leap" ? Math.Round(leapLiftPx) : 0);
         }
-        hx = fx; hy = fy;
-        rxOut = Clamp(frx * 1.12, 23.0, 34.0);
-        ryOut = Clamp(fry * 1.10, 21.0, 32.0);
     }
 
     internal bool GetHeadScreenCenter(out double sx, out double sy)
     {
-        double hx, hy;
-        GetHeadCanvasCenter(out hx, out hy);
-        sx = lastRenderWinX + hx * s;
-        sy = lastRenderWinY + hy * s;
+        GetDrawnVisualHeadScreenPos(out sx, out sy);
         return true;
     }
 
     internal bool HitCatHead(double x, double y)
     {
-        if (!catVisible || !yarnMode || dragging || dragPending || curClip == "drag" || (portalFx != null && portalFx.Active)) return false;
-        // Yarn-ball protection zone: clicks near the yarn ball are always for the ball / pass through, never head-grab
-        double bdx = x - YarnBallScreenX(), bdy = y - YarnBallScreenY();
-        double zr = 56.0 * s;
-        if (bdx * bdx + bdy * bdy < zr * zr) return false;
-        double hx, hy, rx, ry;
-        GetHeadAnchorAndRadii(out hx, out hy, out rx, out ry);
-        double cx = lastRenderWinX + hx * s, cy = lastRenderWinY + hy * s;
-        double dx = (x - cx) / (rx * 0.86 * s), dy = (y - cy) / (ry * 0.86 * s);
+        if (!catVisible || !yarnMode || !dragEnabled || dragging || dragPending || curClip == "drag" || (portalFx != null && portalFx.Active)) return false;
+        // Only the actual yarn ball circle is reserved for ball interaction (drag/recall). No 56px halo eating the cat's head.
+        if (HitYarnBall(x, y)) return false;
+        double cx, cy, rx, ry;
+        GetCurrentVisualHeadBox(out cx, out cy, out rx, out ry);
+        double scx = lastRenderWinX + cx * s;
+        double scy = lastRenderWinY + cy * s - (curClip == "leap" ? Math.Round(leapLiftPx) : 0);
+        double dx = (x - scx) / (rx * s), dy = (y - scy) / (ry * s);
         return dx * dx + dy * dy <= 1.0;
     }
 
@@ -1164,7 +1358,7 @@ internal class PetAppContext : ApplicationContext
     {
         int want = 0;
         if (dragging || (dragPending && !dragging)) want = 2;
-        else if (catVisible && dragEnabled && dragHintCursor && (HitCatHead(mx, my) || headHoverActive)) want = 1;
+        else if (catVisible && yarnMode && dragEnabled && dragHintCursor && HitCatHead(mx, my)) want = 1;
 
         if (handOverlay == null)
         {
@@ -1222,6 +1416,12 @@ internal class PetAppContext : ApplicationContext
     private void StartDragDemo()
     {
         if (!catVisible || !dragEnabled || dragging) return;
+        WarmHeadBoxCacheForCurrentFrame();
+        double sx0, sy0; GetDrawnVisualHeadScreenPos(out sx0, out sy0);
+        dragGrabRelVX = 0; dragGrabRelVY = 0;
+        dragDemoOrigVX = sx0; dragDemoOrigVY = sy0;
+        dragStartMx = sx0; dragStartMy = sy0;
+        dragWantVX = sx0; dragWantVY = sy0;
         if (yarnMode) ExitYarnMode(false);
         stayPutActive = false;
         dragDemoActive = true; dragDemoClock = 0;
@@ -1233,11 +1433,15 @@ internal class PetAppContext : ApplicationContext
     private void BeginDrag()
     {
         if (portalFx != null && portalFx.Active) return;
+        double sxStart, syStart; GetDrawnVisualHeadScreenPos(out sxStart, out syStart);
+        dragWantVX = dragStartMx + dragGrabRelVX;
+        dragWantVY = dragStartMy + dragGrabRelVY;
         dragging = true; dragPending = false;
         loafMinHoldTimer = 0; loafCooldown = 8.0; leapSlowWalkTimer = 0;
         if (yarnMode) ExitYarnMode(false);
         awayMode = false; stayPutActive = false; resumeHoldClock = 0; returnEaseClock = 0;
-        velX = 0; velY = 0; swingVel = 0; swingAngle = 0;
+        velX = 0; velY = 0; swingVel = 0; swingAngle = 0; liftHeightPx = 0; landSquashClock = 0;
+        Native.POINT mpB = GetEffectiveCursorPos(); prevDragMx = mpB.X; prevDragMy = mpB.Y;
         SetClip("drag"); clipClock = 0; idleClock = 0;
         ShowBubble("喵呜~ 带我去哪", 2.4);
         if (tray != null) tray.Text = "正在拎起小猫 · 松手放下";
@@ -2101,10 +2305,19 @@ internal class PetAppContext : ApplicationContext
         if (pendingHeadPat)
         {
             pendingHeadPat = false;
-            if (!yarnMode && !dragging)
+            if (!dragging)
             {
                 idleClock = 0;
-                if (trickPurrEnabled && rng.NextDouble() < 0.30)
+                if (yarnMode)
+                {
+                    // Gentle head pat inside yarn corner: meow happily, keep playing with the ball afterwards
+                    resumeHoldClock = 1.15;
+                    SetClip("meow"); clipClock = 0; PreloadCurrentClipFrames();
+                    ShowBubble("喵~ 好舒服呀", 1.8);
+                    yarnPlayTimer = 0; nextYarnSwat = Math.Max(nextYarnSwat, 1.8);
+                    yarnKickPending = false; delayedYarnKicks.Clear();
+                }
+                else if (trickPurrEnabled && rng.NextDouble() < 0.30)
                 {
                     SetClip("purr360"); PreloadCurrentClipFrames();
                     resumeHoldClock = TrickHoldSeconds("purr360") + 0.05;
@@ -2138,8 +2351,10 @@ internal class PetAppContext : ApplicationContext
             cursors.SetPressState(leftDown && dotEnabled && catVisible);
         }
 
-        Native.POINT mp;
-        Native.GetCursorPos(out mp);
+        Native.POINT mp = GetEffectiveCursorPos();
+        // Refresh visual head cache & hover state up-front so this tick's movement/swat freeze responds with zero frame lag
+        WarmHeadBoxCacheForCurrentFrame();
+        headHoverActive = ComputeHeadHover(mp.X, mp.Y);
         double mdx = mp.X - lastMx, mdy = mp.Y - lastMy;
         lastMx = mp.X; lastMy = mp.Y;
         double mouseSpeed = Math.Sqrt(mdx * mdx + mdy * mdy) / dt;
@@ -2190,21 +2405,24 @@ internal class PetAppContext : ApplicationContext
         if (dragPending && !dragging)
         {
             double pmDx = mp.X - dragStartMx, pmDy = mp.Y - dragStartMy;
-            if (pmDx * pmDx + pmDy * pmDy > 36.0) BeginDrag();
+            long heldMs = Environment.TickCount - dragPendingStartMs;
+            if (pmDx * pmDx + pmDy * pmDy > 16.0 || heldMs >= 110) BeginDrag();
         }
         if (dragging)
         {
             if (dragDemoActive)
             {
                 dragDemoClock += dt;
-                dragTargetX = dragDemoOrigX + Math.Sin(dragDemoClock * 2.8) * 95 * s;
-                dragTargetY = dragDemoOrigY - 20 * s + Math.Sin(dragDemoClock * 5.6) * 16 * s;
+                dragWantVX = dragDemoOrigVX + Math.Sin(dragDemoClock * 2.8) * 95 * s;
+                dragWantVY = dragDemoOrigVY - 20 * s + Math.Sin(dragDemoClock * 5.6) * 16 * s;
+                dragTargetX = dragWantVX; dragTargetY = dragWantVY;
                 if (dragDemoClock >= 3.4) EndDrag();
             }
             else
             {
-                dragTargetX = mp.X + dragGrabDx;
-                dragTargetY = mp.Y + dragGrabDy;
+                dragWantVX = mp.X + dragGrabRelVX;
+                dragWantVY = mp.Y + dragGrabRelVY;
+                dragTargetX = dragWantVX; dragTargetY = dragWantVY;
             }
         }
 
@@ -2258,10 +2476,10 @@ internal class PetAppContext : ApplicationContext
         }
         else if (dragging)
         {
-            targetX = dragTargetX; targetY = dragTargetY;
-            deadZone = 0; maxSpd = 3600 * s; gain = 20 * followGainScale; tauAcc = 0.05 * smoothTauScale;
+            targetX = posX; targetY = posY;
+            deadZone = 0; maxSpd = 0; gain = 0; tauAcc = 0.05;
         }
-        else if (headHoverActive && !dragging)
+        else if ((headHoverActive || dragPending) && !dragging)
         {
             targetX = posX; targetY = posY;
             deadZone = 0; maxSpd = 0; gain = 0; tauAcc = 0.04;
@@ -2330,6 +2548,13 @@ internal class PetAppContext : ApplicationContext
             posX = portalFreezeX; posY = portalFreezeY; velX = 0; velY = 0; heading = portalFreezeHeading;
         }
         double vx = velX, vy = velY;
+        if (dragging)
+        {
+            // Swing driven by mouse velocity while cat's visual head is locked under cursor
+            vx = Clamp((mp.X - prevDragMx) / Math.Max(0.004, dt), -1800 * s, 1800 * s);
+            vy = Clamp((mp.Y - prevDragMy) / Math.Max(0.004, dt), -1800 * s, 1800 * s);
+        }
+        prevDragMx = mp.X; prevDragMy = mp.Y;
         double speed = Math.Sqrt(vx * vx + vy * vy);
         double distCursor = distT;
 
@@ -2414,6 +2639,30 @@ internal class PetAppContext : ApplicationContext
         }
         else if (leapLiftPx != 0) leapLiftPx = 0;
 
+        if (dragging && curClip == "drag")
+        {
+            // Exact visual-head lock: compute window offset needed so drawn visual head center lands at (dragWantVX, dragWantVY).
+            // Compensates liftHeightPx, swing rotation & squash so cat hangs from your hand instead of drifting above cursor.
+            WarmHeadBoxCacheForCurrentFrame();
+            int dN, iD, bIdx; GetFrameIndexInfo("drag", out dN, out iD, out bIdx);
+            int wd8L = ((dN % 8) + 8) % 8;
+            double vcxL, vcyL, vrxL, vryL;
+            GetVisualBoxCached("walk", wd8L, bIdx, out vcxL, out vcyL, out vrxL, out vryL);
+            double sqL = 1.0;
+            if (landSquashClock > 0) { double kL = 1.0 - landSquashClock / 0.42; sqL = 1.0 - 0.16 * Math.Sin(Math.PI * kL); }
+            double thL = swingAngle, caL = Math.Cos(thL), saL = Math.Sin(thL);
+            double txL = vcxL - 150.0, tyL = (vcyL - 118.0) * sqL;
+            double vfxL = 150.0 + txL * caL - tyL * saL;
+            double vfyL = (118.0 - liftHeightPx) + txL * saL + tyL * caL;
+            double wantGX = dragWantVX + (AnchorX - vfxL) * s;
+            double wantGY = dragWantVY + (AnchorY - vfyL) * s;
+            double prevPX = posX, prevPY = posY;
+            posX = wantGX + Math.Sin(heading) * (42 * s);
+            posY = wantGY - (86 - Math.Cos(heading) * 26) * s;
+            velX = (posX - prevPX) / Math.Max(0.004, dt);
+            velY = (posY - prevPY) / Math.Max(0.004, dt);
+        }
+
         if (loadHoldClock > 0)
         {
             idleClock += dt; walkStartTimer = 0; walkOffTimer = 0; runHoldTimer = 0;
@@ -2481,15 +2730,21 @@ internal class PetAppContext : ApplicationContext
         {
             idleClock += dt;
             walkStartTimer = 0; walkOffTimer = 0; runHoldTimer = 0;
+            bool holdForGrab = headHoverActive || dragPending;
             if (!yarnSettled)
             {
-                if (curClip != "walk") { SetClip("walk"); PreloadCurrentClipFrames(); }
+                if (headHoverActive || dragPending)
+                {
+                    // Cursor is on the cat's head while it was approaching the ball: stand calmly instead of moonwalking away
+                    if (curClip != "idle") { SetClip("idle"); PreloadCurrentClipFrames(); }
+                }
+                else if (curClip != "walk") { SetClip("walk"); PreloadCurrentClipFrames(); }
             }
             else
             {
                 if (curClip == "walk" || curClip == "run") { SetClip("sit"); idleClock = 0; }
-                yarnPlayTimer += dt;
-                if (!IsPaw(curClip) && curClip != "meow" && curClip != "stretch" && yarnPlayTimer >= nextYarnSwat)
+                if (!holdForGrab) yarnPlayTimer += dt;
+                if (!holdForGrab && !IsPaw(curClip) && curClip != "meow" && curClip != "stretch" && yarnPlayTimer >= nextYarnSwat)
                 {
                     yarnPlayTimer = 0;
                     nextYarnSwat = (1.8 + rng.NextDouble() * 1.4) * yarnTempoScale;
@@ -2770,7 +3025,7 @@ internal class PetAppContext : ApplicationContext
         }
         lastRenderWinX = winX; lastRenderWinY = winY;
         SyncYarnOverlay();
-        Native.POINT mpHoverNow; Native.GetCursorPos(out mpHoverNow);
+        Native.POINT mpHoverNow = GetEffectiveCursorPos();
         headHoverActive = ComputeHeadHover(mpHoverNow.X, mpHoverNow.Y);
         mpLastX = mp.X; mpLastY = mp.Y;
         UpdateCursorHint(mp.X, mp.Y);
@@ -4284,7 +4539,7 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
                 double sx, sy; GetHeadScreenCenter(out sx, out sy);
                 px = (int)Math.Round(sx); py = (int)Math.Round(sy);
             }));
-            Native.SetCursorPos(px, py);
+            SetTestCursor(px, py);
             Thread.Sleep(delayMs);
         }
     }
@@ -4303,145 +4558,436 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
         catch { }
     }
 
+    private void SaveAnnotatedCursorCrop(string srcPath, string outPath, int cropLeft, int cropTop, int w, int h, int mx, int my, int hx, int hy)
+    {
+        try
+        {
+            using (Bitmap src = new Bitmap(srcPath))
+            using (Bitmap dst = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            using (Graphics g = Graphics.FromImage(dst))
+            {
+                g.DrawImageUnscaled(src, 0, 0);
+                int lx = mx - cropLeft, ly = my - cropTop;
+                using (Pen cursorPen = new Pen(Color.FromArgb(235, 210, 0, 120), 2f))
+                {
+                    // Magenta ring + crosshair = actual cursor position (hardware cursor itself is not captured by CopyFromScreen)
+                    g.DrawEllipse(cursorPen, lx - 7, ly - 7, 14, 14);
+                    g.DrawLine(cursorPen, lx - 14, ly, lx - 8, ly); g.DrawLine(cursorPen, lx + 8, ly, lx + 14, ly);
+                    g.DrawLine(cursorPen, lx, ly - 14, lx, ly - 8); g.DrawLine(cursorPen, lx, ly + 8, lx, ly + 14);
+                }
+                if (hx >= 0)
+                {
+                    int rx = hx - cropLeft, ry = hy - cropTop;
+                    using (Pen headPen = new Pen(Color.FromArgb(230, 20, 170, 60), 2f))
+                    {
+                        g.DrawLine(headPen, rx - 8, ry, rx + 8, ry);
+                        g.DrawLine(headPen, rx, ry - 8, rx, ry + 8);
+                    }
+                }
+                dst.Save(outPath, ImageFormat.Png);
+            }
+        }
+        catch { }
+    }
+
+    private bool SummonYarnAndWaitSettled(int bx, int by, int timeoutMs)
+    {
+        win.Invoke(new Action(delegate
+        {
+            dragEnabled = true; dragHintCursor = true; circleEnabled = true;
+            if (dragging || dragPending) CancelDragState();
+            if (yarnMode) ExitYarnMode(false);
+            SetClip("idle"); clipClock = 0; resumeHoldClock = 0;
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            SetTestCursor((int)(wa.Left + 45), (int)(wa.Top + 45));
+        }));
+        Thread.Sleep(120);
+        CallFakeHotkeyDown(bx, by, true);
+        CallFakeHotkeyDown(bx, by, false);
+        int waited = 0;
+        while (waited < timeoutMs)
+        {
+            Thread.Sleep(120); waited += 120;
+            bool ok = false;
+            win.Invoke(new Action(delegate { ok = yarnMode && yarnSettled; }));
+            if (ok) { Thread.Sleep(250); return true; }
+        }
+        return false;
+    }
+
     private void RunDragAutoTest(string dir)
     {
         bool allOk = false;
+        string summaryPath = Path.Combine(dir, "drag_summary.txt");
+        byte[] origSettings = null;
+        Native.POINT origCursor; Native.GetCursorPos(out origCursor);
         try
         {
             Directory.CreateDirectory(dir);
-            byte[] origSettings = File.Exists(settingsFile) ? File.ReadAllBytes(settingsFile) : null;
-            Native.POINT origCursor; Native.GetCursorPos(out origCursor);
-            Thread.Sleep(1200);
+            origSettings = File.Exists(settingsFile) ? File.ReadAllBytes(settingsFile) : null;
+            Thread.Sleep(1000);
+            vmCursorX = origCursor.X; vmCursorY = origCursor.Y;
+            testVirtualMouse = true; origAutoTestIsolate = true;
 
             bool followNoDrag = false, followPassThrough = false, followHintHidden = false;
-            bool hitHeadOk = false, headHoverOk = false, hintBadgeOk = false, downSwallowed = false;
-            bool liftedOk = false, movedOk = false, releasedOk = false, multiPoseHitOk = true;
+            bool headPointsAllOk = false, ringNearBallHeadOk = false, bodyExcludedOk = false, multiPoseSheetOk = false;
+            bool hitHeadOk = false, headHoverOk = false, hintBadgeOk = false, hintMatchesHitOk = false;
+            bool hoverFreezePosOk = false, hoverPauseSwatOk = false, instantClickNoHoverCacheOk = false, liftByMoveOk = false;
+            bool holdStillLiftsOk = false, headLockUnderCursorOk = false, downSwallowed = false, releasedOk = false;
+            bool tapDownSwallowed = false, tapMeowOk = false, tapStaysInYarnOk = false, tapNotDraggingOk = false;
+            bool ballPriorityOk = false, releaseMode2Ok = false, badgePreviewsOk = false;
             bool secondaryHitOk = false, secondaryDragOk = false, toggleOffPassthrough = false;
-            double movedDist = 0;
-            int hx = 0, hy = 0;
+            double movedDist = 0, headLockMaxErr = 0, hoverDriftPx = 0;
+            int pointsChecked = 0, pointsMissed = 0, ringDirsPass = 0;
 
+            // 0) Badge icon previews at 6x for visual QA
+            try
+            {
+                HandHintOverlay.RenderBadgePreview(1, Path.Combine(dir, "badge_open_6x.png"));
+                HandHintOverlay.RenderBadgePreview(2, Path.Combine(dir, "badge_fist_6x.png"));
+                badgePreviewsOk = File.Exists(Path.Combine(dir, "badge_open_6x.png")) && File.Exists(Path.Combine(dir, "badge_fist_6x.png"));
+            }
+            catch { badgePreviewsOk = false; }
+
+            // 1) Normal cursor-follow mode: NEVER triggers head grab or hint, clicks pass through
             win.Invoke(new Action(delegate
             {
-                dragEnabled = true; dragHintCursor = true; dragReleaseMode = 0; dragHoldSec = 1.5;
-                awayMode = false; stayPutActive = false; resumeHoldClock = 0;
+                dragEnabled = true; dragHintCursor = true; dragReleaseMode = 0; dragHoldSec = 1.2;
+                circleEnabled = true; awayMode = false; stayPutActive = false; resumeHoldClock = 0;
                 if (yarnMode) ExitYarnMode(false);
                 Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-                posX = wa.Left + wa.Width * 0.45; posY = wa.Top + wa.Height * 0.5;
+                posX = wa.Left + wa.Width * 0.42; posY = wa.Top + wa.Height * 0.5;
                 velX = 0; velY = 0; heading = 0.4;
                 SetClip("idle"); clipClock = 0;
             }));
             Thread.Sleep(350);
+            TrackHeadCursor(8, 50);
             win.Invoke(new Action(delegate
             {
-                double sx, sy; GetHeadScreenCenter(out sx, out sy);
-                Native.SetCursorPos((int)Math.Round(sx), (int)Math.Round(sy));
-            }));
-            Thread.Sleep(280);
-            win.Invoke(new Action(delegate
-            {
-                Native.POINT mp; Native.GetCursorPos(out mp);
+                Native.POINT mp; mp = GetEffectiveCursorPos();
                 followNoDrag = (!headHoverActive && !HitCatHead(mp.X, mp.Y) && !dragging && !dragPending);
                 followHintHidden = (handOverlay == null || !handOverlay.BadgeVisible);
-                testHoldDragButton = true;
-                long dRet = CallFakeMouse(Native.WM_LBUTTONDOWN, mp.X, mp.Y).ToInt64();
-                Native.SetCursorPos(mp.X + 210, mp.Y - 40);
-                Thread.Sleep(120);
-                followPassThrough = (dRet == 0 && !dragging && !dragPending && !swallowDragLeftUp);
-                CallFakeMouse(Native.WM_LBUTTONUP, mp.X + 210, mp.Y - 40);
-                testHoldDragButton = false;
             }));
-            Thread.Sleep(250);
+            int fmx = 0, fmy = 0;
+            origCursor = GetEffectiveCursorPos(); fmx = origCursor.X; fmy = origCursor.Y;
+            testHoldDragButton = true;
+            long fdRet = CallFakeMouse(Native.WM_LBUTTONDOWN, fmx, fmy).ToInt64();
+            SetTestCursor(fmx + 180, fmy - 30);
+            Thread.Sleep(110);
+            win.Invoke(new Action(delegate { followPassThrough = (fdRet == 0 && !dragging && !dragPending && !swallowDragLeftUp); }));
+            CallFakeMouse(Native.WM_LBUTTONUP, fmx + 180, fmy - 30);
+            testHoldDragButton = false;
+            Thread.Sleep(150);
 
-            int bx = 0, by = 0;
+            // 2) Summon yarn ball, wait for cat settled in yarn corner
+            Rectangle waMain = Screen.PrimaryScreen.WorkingArea;
+            int bx = (int)(waMain.Left + waMain.Width * 0.58), by = (int)(waMain.Top + waMain.Height * 0.54);
+            bool yarnReady = SummonYarnAndWaitSettled(bx, by, 6000);
+            Log("DragTest yarnReady=" + yarnReady);
+
+            // 3) Multi-direction head coverage (ears / crown / cheeks) + 56px halo removal + body exclusion
+            bool sheetLocal = false;
             win.Invoke(new Action(delegate
             {
-                Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-                bx = (int)(wa.Left + wa.Width * 0.58); by = (int)(wa.Top + wa.Height * 0.52);
-                SetClip("idle"); clipClock = 0; resumeHoldClock = 0;
-                Native.SetCursorPos((int)(wa.Left + 60), (int)(wa.Top + 50));
+                // Render exact production ellipses over sprites into a QA sheet (all major poses incl. bubble clips)
+                string[] specClips = { "sit", "sit", "sit", "sit", "idle", "idle", "idle", "idle", "walk", "walk", "walk", "walk", "meow", "sleep", "loading", "pounce" };
+                int[] specDirs = { 0, 2, 4, 6, 0, 2, 4, 6, 0, 2, 4, 6, 4, 4, 4, 2 };
+                int[] specIdxs = { 0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 4, 5, 8, 10 };
+                int tw = 380, th = 446, cols = 4;
+                using (Bitmap sheet = new Bitmap(tw * cols, th * 4, PixelFormat.Format32bppArgb))
+                using (Graphics g = Graphics.FromImage(sheet))
+                {
+                    g.Clear(Color.FromArgb(218, 224, 232));
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    using (Font fnt = new Font("Microsoft YaHei", 10f, FontStyle.Bold))
+                    using (SolidBrush tb = new SolidBrush(Color.White))
+                    using (SolidBrush bg2 = new SolidBrush(Color.FromArgb(30, 34, 40)))
+                    using (Pen ep = new Pen(Color.FromArgb(0, 195, 70), 3f))
+                    using (SolidBrush dotB = new SolidBrush(Color.FromArgb(255, 110, 0)))
+                    {
+                        for (int i = 0; i < specClips.Length; i++)
+                        {
+                            string cl = specClips[i];
+                            ClipDef cd = Clips.All[cl];
+                            int d8v = specDirs[i];
+                            int nd = cd.NDirs == 4 ? (d8v & ~1) : d8v;
+                            int fidx = Math.Min(cd.Count - 1, specIdxs[i]);
+                            EnsureVisualBoxExact(cl, nd, fidx);
+                            double cx, cy, rx, ry;
+                            GetVisualBoxCached(cl, nd, fidx, out cx, out cy, out rx, out ry);
+                            Bitmap[] arr = GetClipFrames(cl, nd);
+                            Bitmap sp = (arr != null && fidx < arr.Length) ? arr[fidx] : null;
+                            if (sp == null) { sheetLocal = false; return; }
+                            if (i == 0) sheetLocal = true;
+                            int ox = (i % cols) * tw, oy = (i / cols) * th;
+                            g.FillRectangle(bg2, ox, oy, tw, 32);
+                            g.DrawString(cl + " d=" + nd + " f=" + fidx + " r=(" + ((int)Math.Round(rx)) + "," + ((int)Math.Round(ry)) + ")", fnt, tb, ox + 8, oy + 7);
+                            RectangleF destR = new RectangleF(ox, oy + 32, tw, tw);
+                            g.DrawImage(sp, destR, new Rectangle(35, 40, 230, 230), GraphicsUnit.Pixel);
+                            float scale = tw / 230f;
+                            float ecx = (float)((cx - 35) * scale) + ox, ecy = (float)((cy - 40) * scale) + oy + 32;
+                            float erx = (float)(rx * scale), ery = (float)(ry * scale);
+                            g.DrawEllipse(ep, ecx - erx, ecy - ery, erx * 2, ery * 2);
+                            double[,] offs = { { 0, 0 }, { 0, -0.55 }, { -0.58, -0.15 }, { 0.58, -0.15 }, { -0.5, -0.65 }, { 0.5, -0.65 }, { 0, -0.85 } };
+                            for (int k = 0; k < 7; k++)
+                            {
+                                float pxp = (float)(ecx + offs[k, 0] * erx), pyp = (float)(ecy + offs[k, 1] * ery);
+                                g.FillEllipse(dotB, pxp - 3, pyp - 3, 6, 6);
+                            }
+                        }
+                    }
+                    sheet.Save(Path.Combine(dir, "headbox_sprites_sheet.png"), ImageFormat.Png);
+                }
             }));
-            CallFakeHotkeyDown(bx, by, true);
-            CallFakeHotkeyDown(bx, by, false);
-            Thread.Sleep(1900);
-
-            string[] poses = new string[] { "idle", "walk", "sit" };
-            foreach (string pk in poses)
+            multiPoseSheetOk = sheetLocal;
+            pointsChecked = 0; pointsMissed = 0; ringDirsPass = 0; bool bodyAllClear = true;
+            int ringSweepMiss = 0, outerFalseHit = 0, annTotal = 0;
+            double[] heads2 = { 0.0, 0.785398, 1.5708, 2.35619, 3.14159, -2.35619, -1.5708, -0.785398 };
+            double[,] offs9b = { { 0, 0 }, { 0, -0.55 }, { -0.58, -0.15 }, { 0.58, -0.15 }, { -0.5, -0.65 }, { 0.5, -0.65 }, { 0, -0.85 }, { -0.35, 0.35 }, { 0.35, 0.35 } };
+            foreach (double hT in heads2)
             {
                 win.Invoke(new Action(delegate
                 {
-                    SetClip(pk); clipClock = 0; velX = 0; velY = 0; resumeHoldClock = 0;
+                    SetClip("sit"); heading = hT; clipClock = 0; velX = 0; velY = 0; yarnPlayTimer = 0;
+                    resumeHoldClock = 0;
                 }));
-                Thread.Sleep(220);
+                // Park real cursor on head so headHoverActive freezes cat in that pose for this sampling
+                TrackHeadCursor(3, 40);
+                Thread.Sleep(120);
                 win.Invoke(new Action(delegate
                 {
-                    string liveClip = curClip;
-                    if (!Clips.All.ContainsKey(liveClip)) { multiPoseHitOk = false; return; }
-                    ClipDef d = Clips.All[liveClip];
-                    int d8now = ((int)Math.Round(heading / (Math.PI / 4.0)) % 8 + 8) % 8;
-                    int nd = d.NDirs == 4 ? (d8now & ~1) : d8now;
-                    double localT = clipClock * d.Speed;
-                    double phv = d.Loop ? ((localT % d.Duration) / d.Duration) : Math.Min(0.9999, localT / d.Duration);
-                    int idx = Math.Min(d.Count - 1, Math.Max(0, (int)(phv * d.Count)));
-                    float ex, ey, erx, ery;
-                    if (!HeadAnchors.TryGet(liveClip, nd, idx, out ex, out ey, out erx, out ery)) { multiPoseHitOk = false; return; }
-                    double sx = lastRenderWinX + ex * s, sy = lastRenderWinY + ey * s;
-                    if (!HitCatHead(sx, sy) || !HitCatHead(sx + 5, sy + 3)) multiPoseHitOk = false;
-                    if (HitCatHead(sx, sy + 135 * s)) multiPoseHitOk = false;
+                    WarmHeadBoxCacheForCurrentFrame();
+                    double vcx, vcy, vrx, vry;
+                    GetCurrentVisualHeadBox(out vcx, out vcy, out vrx, out vry);
+                    double scx = lastRenderWinX + vcx * s, scy = lastRenderWinY + vcy * s;
+                    double rrx = vrx * s, rry = vry * s;
+                    for (int k = 0; k < 9; k++)
+                    {
+                        double px = scx + offs9b[k, 0] * rrx, py = scy + offs9b[k, 1] * rry;
+                        if (HitYarnBall(px, py)) continue;
+                        pointsChecked++;
+                        if (!HitCatHead(px, py)) pointsMissed++;
+                    }
+                    // Dense grid sweep over ellipse bounding box:
+                    // (a) inner core (norm^2 <= 0.85) & outside yarn ball must ALL be grabbable (any old 56px halo would fail here!)
+                    // (b) clearly outside ellipse (norm^2 >= 1.25) must ALL be non-grabbable
+                    // Deterministic close-proximity geometry: place ball center 46*s below visual head center
+                    // so the 32.5..55.5px band around the ball densely intersects the head ellipse.
+                    double origHx = yarnHomeX, origHy = yarnHomeY;
+                    yarnHomeX = scx;
+                    yarnHomeY = (scy + 46.0 * s) + ballH + (20 * s) * 0.92;
+                    double bycX = YarnBallScreenX(), bycY = YarnBallScreenY();
+                    int annCountThisDir = 0, annMissThisDir = 0;
+                    for (double gx0 = -rrx; gx0 <= rrx; gx0 += 4.0)
+                    {
+                        for (double gy0 = -rry; gy0 <= rry; gy0 += 4.0)
+                        {
+                            double px = scx + gx0, py = scy + gy0;
+                            double n2 = (gx0 * gx0) / (rrx * rrx) + (gy0 * gy0) / (rry * rry);
+                            if (n2 <= 0.85)
+                            {
+                                if (HitYarnBall(px, py)) continue;
+                                double bdx = px - bycX, bdy = py - bycY;
+                                double bd2 = Math.Sqrt(bdx * bdx + bdy * bdy) / s;
+                                if (bd2 > 32.5 && bd2 < 55.5) { annCountThisDir++; }
+                                if (!HitCatHead(px, py))
+                                {
+                                    if (bd2 > 32.5 && bd2 < 55.5) annMissThisDir++;
+                                    ringSweepMiss++;
+                                }
+                            }
+                            else if (n2 >= 1.25)
+                            {
+                                if (HitCatHead(px, py)) outerFalseHit++;
+                            }
+                        }
+                    }
+                    annTotal += annCountThisDir;
+                    if (annCountThisDir >= 1 && annMissThisDir == 0) ringDirsPass++;
+                    yarnHomeX = origHx; yarnHomeY = origHy;
+                    if (HitCatHead(scx, scy + 118 * s)) bodyAllClear = false;
                 }));
             }
+            headPointsAllOk = (pointsMissed == 0 && pointsChecked >= 20);
+            bodyExcludedOk = bodyAllClear;
+            ringNearBallHeadOk = (ringSweepMiss == 0 && outerFalseHit == 0 && annTotal >= 3);
+            Log(string.Format("GridSweep annDirsPass={0} annTotal={1} innerMiss={2} outerFalseHit={3}", ringDirsPass, annTotal, ringSweepMiss, outerFalseHit));
+            Log(string.Format("HeadCoverage points={0} missed={1} ringDirsPass={2} bodyClear={3} sheetOk={4}", pointsChecked, pointsMissed, ringDirsPass, bodyExcludedOk, multiPoseSheetOk));
 
-            win.Invoke(new Action(delegate
-            {
-                SetClip("idle"); clipClock = 0; velX = 0; velY = 0; resumeHoldClock = 0;
-            }));
-            Thread.Sleep(80);
-            TrackHeadCursor(10, 55);
+            // 4) Hover head: badge visible beside cursor, cat position frozen, yarn swat paused; body hover -> badge hidden
+            TrackHeadCursor(10, 50);
+            double hpx0 = 0, hpy0 = 0; int swat0 = 0;
             win.Invoke(new Action(delegate
             {
                 double sx, sy; GetHeadScreenCenter(out sx, out sy);
-                hx = (int)Math.Round(sx); hy = (int)Math.Round(sy);
-                Native.SetCursorPos(hx, hy);
+                SetTestCursor((int)Math.Round(sx), (int)Math.Round(sy));
             }));
-            Thread.Sleep(60);
+            Thread.Sleep(120);
+            win.Invoke(new Action(delegate { hpx0 = posX; hpy0 = posY; swat0 = dbgSwatCount; }));
+            Thread.Sleep(900);
             win.Invoke(new Action(delegate
             {
-                hitHeadOk = HitCatHead(hx, hy);
+                Native.POINT mp; mp = GetEffectiveCursorPos();
+                hoverDriftPx = Math.Sqrt(Math.Pow(posX - hpx0, 2) + Math.Pow(posY - hpy0, 2));
+                hitHeadOk = HitCatHead(mp.X, mp.Y);
                 headHoverOk = headHoverActive;
                 hintBadgeOk = (handOverlay != null && handOverlay.BadgeVisible);
+                hoverFreezePosOk = (hoverDriftPx < 2.0);
+                hoverPauseSwatOk = (dbgSwatCount == swat0);
             }));
-            CaptureScreenCrop(hx + 40, hy + 40, 360, 300, Path.Combine(dir, "drag_hover_hand_hint_screen.png"));
-
-            TrackHeadCursor(8, 50);
-            double sx0 = 0, sy0 = 0;
-            win.Invoke(new Action(delegate {
-                double sx, sy; GetHeadScreenCenter(out sx, out sy);
-                hx = (int)Math.Round(sx); hy = (int)Math.Round(sy);
-            }));
-            Native.SetCursorPos(hx, hy);
-            Thread.Sleep(90);
-            win.Invoke(new Action(delegate { sx0 = posX; sy0 = posY; testHoldDragButton = true; }));
-            long downRet = CallFakeMouse(Native.WM_LBUTTONDOWN, hx, hy).ToInt64();
-            if (downRet != 1) Log(string.Format("b3Diag downRet={0} hoverAct={1} hit={2} yarn={3} hx={4} hy={5}", downRet, headHoverActive, HitCatHead(hx, hy), yarnMode, hx, hy));
-            downSwallowed = (downRet == 1);
-            for (int step = 1; step <= 12; step++)
-            {
-                Native.SetCursorPos(hx + (int)(step * 25.0), hy - (int)(step * 11.0));
-                Thread.Sleep(30);
-            }
-            Thread.Sleep(60);
+            origCursor = GetEffectiveCursorPos();
+            int cmx = origCursor.X, cmy = origCursor.Y;
+            string hovPath = Path.Combine(dir, "drag_hover_hand_hint_screen.png");
+            CaptureScreenCrop(cmx + 50, cmy, 380, 300, hovPath);
+            SaveAnnotatedCursorCrop(hovPath, Path.Combine(dir, "drag_hover_hand_hint_annotated.png"), cmx + 50 - 190, cmy - 150, 380, 300, cmx, cmy, cmx, cmy);
+            // Move cursor to neck/body far below head: icon must disappear there (no misleading icon on non-grabbable spot)
+            win.Invoke(new Action(delegate { SetTestCursor(cmx, cmy + (int)Math.Round(95 * s)); }));
+            Thread.Sleep(140);
             win.Invoke(new Action(delegate
             {
-                movedDist = Math.Sqrt(Math.Pow(posX - sx0, 2) + Math.Pow(posY - sy0, 2));
-                liftedOk = dragging && curClip == "drag";
-                movedOk = (movedDist > 160);
+                Native.POINT mp; mp = GetEffectiveCursorPos();
+                hintMatchesHitOk = (!HitCatHead(mp.X, mp.Y) && (handOverlay == null || !handOverlay.BadgeVisible));
             }));
-            CaptureScreenCrop(hx + 120, hy - 40, 560, 420, Path.Combine(dir, "drag_lifted.png"));
-            CallFakeMouse(Native.WM_LBUTTONUP, hx + 300, hy - 132);
-            testHoldDragButton = false;
-            Thread.Sleep(90);
-            win.Invoke(new Action(delegate { releasedOk = (!dragging && !dragPending); }));
-            Thread.Sleep(200);
 
+            // 5) Instant click with stale headHoverActive=false (cursor jumps onto ear-top and clicks within 1ms, no pre-hover)
+            int earTx = 0, earTy = 0;
+            win.Invoke(new Action(delegate
+            {
+                double vcx, vcy, vrx, vry; GetCurrentVisualHeadBox(out vcx, out vcy, out vrx, out vry);
+                double scx = lastRenderWinX + vcx * s, scy = lastRenderWinY + vcy * s;
+                double ex0 = scx - vrx * 0.42 * s, ey0 = scy - vry * 0.62 * s; // left-upper head/ear area
+                if (HitYarnBall(ex0, ey0)) { ex0 = scx + vrx * 0.42 * s; }
+                earTx = (int)Math.Round(ex0); earTy = (int)Math.Round(ey0);
+                Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+                SetTestCursor((int)(wa.Left + 50), (int)(wa.Top + 50));
+            }));
+            Thread.Sleep(150); // let headHoverActive settle to false
+            SetTestCursor(earTx, earTy); // jump onto head and immediately click BEFORE next Tick refresh
+            testHoldDragButton = true;
+            long instDown = CallFakeMouse(Native.WM_LBUTTONDOWN, earTx, earTy).ToInt64();
+            bool pendAfterInst = false;
+            win.Invoke(new Action(delegate { pendAfterInst = (dragPending || dragging) && swallowDragLeftUp; }));
+            instantClickNoHoverCacheOk = (instDown == 1 && pendAfterInst);
+            double sxL0 = 0, syL0 = 0;
+            win.Invoke(new Action(delegate { sxL0 = posX; syL0 = posY; }));
+            for (int st = 1; st <= 10; st++)
+            {
+                SetTestCursor(earTx + st * 26, earTy - st * 10);
+                Thread.Sleep(28);
+            }
+            Thread.Sleep(120);
+            win.Invoke(new Action(delegate
+            {
+                movedDist = Math.Sqrt(Math.Pow(posX - sxL0, 2) + Math.Pow(posY - syL0, 2));
+                liftByMoveOk = (dragging && curClip == "drag");
+                downSwallowed = (instDown == 1);
+            }));
+            // Steady-state head-under-cursor lock accuracy across moving positions
+            bool lockOk = true;
+            int[,] ptsMove = { { earTx + 320, earTy - 80 }, { earTx + 230, earTy + 20 }, { earTx + 110, earTy - 60 } };
+            for (int pi = 0; pi < ptsMove.GetLength(0); pi++)
+            {
+                SetTestCursor(ptsMove[pi, 0], ptsMove[pi, 1]);
+                Thread.Sleep(240);
+                win.Invoke(new Action(delegate
+                {
+                    Native.POINT mpNow; mpNow = GetEffectiveCursorPos();
+                    double hsx, hsy; GetDrawnVisualHeadScreenPos(out hsx, out hsy);
+                    double exWant = mpNow.X + dragGrabRelVX, eyWant = mpNow.Y + dragGrabRelVY;
+                    double err = Math.Sqrt(Math.Pow(hsx - exWant, 2) + Math.Pow(hsy - eyWant, 2));
+                    if (err > headLockMaxErr) headLockMaxErr = err;
+                    if (err > 6.0) lockOk = false;
+                }));
+            }
+            headLockUnderCursorOk = lockOk;
+            // Screenshot while cursor holds still (cat hanging under cursor, amber fist icon next to cursor)
+            origCursor = GetEffectiveCursorPos();
+            int dmx = origCursor.X, dmy = origCursor.Y;
+            int headMarkX = -1, headMarkY = -1;
+            win.Invoke(new Action(delegate
+            {
+                double hsx, hsy; GetDrawnVisualHeadScreenPos(out hsx, out hsy);
+                headMarkX = (int)Math.Round(hsx); headMarkY = (int)Math.Round(hsy);
+            }));
+            string liftPath = Path.Combine(dir, "drag_lifted.png");
+            CaptureScreenCrop(dmx, dmy + 25, 520, 420, liftPath);
+            SaveAnnotatedCursorCrop(liftPath, Path.Combine(dir, "drag_lifted_annotated.png"), dmx - 260, dmy + 25 - 210, 520, 420, dmx, dmy, headMarkX, headMarkY);
+            CallFakeMouse(Native.WM_LBUTTONUP, dmx, dmy);
+            testHoldDragButton = false;
+            Thread.Sleep(150);
+            win.Invoke(new Action(delegate { releasedOk = (!dragging && !dragPending); }));
+
+            // 6) Hold-still without moving lifts within ~110ms + releaseMode=2 stay-put check
+            bx = (int)(waMain.Left + waMain.Width * 0.56); by = (int)(waMain.Top + waMain.Height * 0.56);
+            SummonYarnAndWaitSettled(bx, by, 6000);
+            TrackHeadCursor(8, 50);
+            int hsMx = 0, hsMy = 0;
+            win.Invoke(new Action(delegate
+            {
+                double sx, sy; GetHeadScreenCenter(out sx, out sy);
+                hsMx = (int)Math.Round(sx); hsMy = (int)Math.Round(sy);
+                SetTestCursor(hsMx, hsMy);
+                dragReleaseMode = 2;
+            }));
+            Thread.Sleep(130);
+            testHoldDragButton = true;
+            CallFakeMouse(Native.WM_LBUTTONDOWN, hsMx, hsMy);
+            Thread.Sleep(210); // no cursor movement at all
+            win.Invoke(new Action(delegate { holdStillLiftsOk = (dragging && curClip == "drag"); }));
+            // Move small distance to verify stays in drag and stays put after release
+            SetTestCursor(hsMx + 40, hsMy - 20);
+            Thread.Sleep(120);
+            CallFakeMouse(Native.WM_LBUTTONUP, hsMx + 40, hsMy - 20);
+            testHoldDragButton = false;
+            Thread.Sleep(160);
+            win.Invoke(new Action(delegate { releaseMode2Ok = (!dragging && stayPutActive); dragReleaseMode = 0; stayPutActive = false; }));
+
+            // 7) Quick tap on head (press <110ms, no movement) -> swallowed pair, meow response, STAYS in yarnMode, NOT lifted
+            SummonYarnAndWaitSettled(bx, by, 6000);
+            TrackHeadCursor(8, 45);
+            int tapX = 0, tapY = 0;
+            win.Invoke(new Action(delegate
+            {
+                double sx, sy; GetHeadScreenCenter(out sx, out sy);
+                tapX = (int)Math.Round(sx); tapY = (int)Math.Round(sy);
+                SetTestCursor(tapX, tapY);
+            }));
+            Thread.Sleep(130);
+            testHoldDragButton = true;
+            long tapDn = CallFakeMouse(Native.WM_LBUTTONDOWN, tapX, tapY).ToInt64();
+            Thread.Sleep(45);
+            bool notLiftDuringTap = false;
+            win.Invoke(new Action(delegate { notLiftDuringTap = (!dragging); }));
+            long tapUp = CallFakeMouse(Native.WM_LBUTTONUP, tapX, tapY).ToInt64();
+            testHoldDragButton = false;
+            Thread.Sleep(120);
+            tapDownSwallowed = (tapDn == 1 && tapUp == 1);
+            tapNotDraggingOk = notLiftDuringTap;
+            win.Invoke(new Action(delegate { tapMeowOk = (curClip == "meow"); }));
+            Thread.Sleep(1300);
+            win.Invoke(new Action(delegate { tapStaysInYarnOk = (yarnMode && !dragging && !stayPutActive); }));
+            Log(string.Format("TapDiag down={0} up={1} meowClip={2} staysYarn={3}", tapDn, tapUp, curClip, yarnMode));
+
+            // 8) Yarn ball itself keeps priority (point on ball -> not head grab, down/up operates ball & recalls)
+            win.Invoke(new Action(delegate
+            {
+                int bxs = (int)Math.Round(YarnBallScreenX()), bys = (int)Math.Round(YarnBallScreenY());
+                SetTestCursor(bxs, bys);
+            }));
+            Thread.Sleep(90);
+            win.Invoke(new Action(delegate
+            {
+                int bxs = (int)Math.Round(YarnBallScreenX()), bys = (int)Math.Round(YarnBallScreenY());
+                bool hitHeadOnBall = HitCatHead(bxs, bys);
+                long bd = CallFakeMouse(Native.WM_LBUTTONDOWN, bxs, bys).ToInt64();
+                bool ballHeldState = (yarnBallHeld && !dragPending && !dragging);
+                long bu = CallFakeMouse(Native.WM_LBUTTONUP, bxs, bys).ToInt64();
+                ballPriorityOk = (!hitHeadOnBall && bd == 1 && bu == 1 && ballHeldState);
+            }));
+            Thread.Sleep(1450);
+            win.Invoke(new Action(delegate { if (yarnMode) ExitYarnMode(false); }));
+
+            // 9) Secondary monitor (if present)
             if (Screen.AllScreens.Length > 1)
             {
                 Rectangle wa2 = Screen.AllScreens[1].WorkingArea;
@@ -4450,68 +4996,121 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
                 {
                     dragReleaseMode = 0; dragHoldSec = 1.2;
                     SetClip("idle"); clipClock = 0; resumeHoldClock = 0;
-                    Native.SetCursorPos(wa2.Left + 60, wa2.Top + 50);
                 }));
-                CallFakeHotkeyDown(sBx, sBy, true);
-                CallFakeHotkeyDown(sBx, sBy, false);
-                Thread.Sleep(2000);
-                TrackHeadCursor(10, 55);
+                SummonYarnAndWaitSettled(sBx, sBy, 12000);
+                TrackHeadCursor(10, 50);
                 int shx = 0, shy = 0;
                 win.Invoke(new Action(delegate
                 {
                     double sx, sy; GetHeadScreenCenter(out sx, out sy);
                     shx = (int)Math.Round(sx); shy = (int)Math.Round(sy);
-                    Native.SetCursorPos(shx, shy);
+                    SetTestCursor(shx, shy);
                 }));
-                Thread.Sleep(60);
-                win.Invoke(new Action(delegate {
-                    secondaryHitOk = (shx > wa2.Left && HitCatHead(shx, shy) && headHoverActive);
-                    if (!secondaryHitOk) Log(string.Format("secDiag shx={0} shy={1} secBounds={2} cur={3} hover={4} yarn={5}", shx, shy, wa2, curClip, headHoverActive, yarnMode));
-                }));
-                CaptureScreenCrop(shx + 40, shy + 40, 360, 300, Path.Combine(dir, "drag_secondary_hover.png"));
+                Thread.Sleep(90);
+                win.Invoke(new Action(delegate { secondaryHitOk = (shx > wa2.Left && HitCatHead(shx, shy) && headHoverActive); }));
+                string sHov = Path.Combine(dir, "drag_secondary_hover.png");
+                CaptureScreenCrop(shx + 40, shy + 40, 360, 300, sHov);
 
                 win.Invoke(new Action(delegate { testHoldDragButton = true; }));
                 CallFakeMouse(Native.WM_LBUTTONDOWN, shx, shy);
                 for (int st = 1; st <= 8; st++)
                 {
-                    Native.SetCursorPos(shx - st * 20, shy + st * 8);
+                    SetTestCursor(shx - st * 20, shy + st * 8);
                     Thread.Sleep(30);
                 }
+                Thread.Sleep(90);
                 win.Invoke(new Action(delegate { secondaryDragOk = (dragging && curClip == "drag"); }));
-                CaptureScreenCrop(shx - 80, shy + 30, 420, 340, Path.Combine(dir, "drag_secondary_monitor.png"));
+                string sDr = Path.Combine(dir, "drag_secondary_monitor.png");
+                CaptureScreenCrop(shx - 80, shy + 30, 420, 340, sDr);
                 CallFakeMouse(Native.WM_LBUTTONUP, shx - 160, shy + 64);
                 testHoldDragButton = false;
                 Thread.Sleep(150);
             }
             else { secondaryHitOk = true; secondaryDragOk = true; }
 
-            win.Invoke(new Action(delegate { dragEnabled = false; resumeHoldClock = 0; SetClip("idle"); }));
-            Thread.Sleep(220);
+            // 10) Toggle dragEnabled off -> passthrough even in yarnMode
+            win.Invoke(new Action(delegate
+            {
+                Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+                if (!yarnMode)
+                {
+                    SetTestCursor(wa.Left + 40, wa.Top + 40);
+                }
+            }));
+            if (!yarnMode) SummonYarnAndWaitSettled((int)(waMain.Left + waMain.Width * 0.5), (int)(waMain.Top + waMain.Height * 0.55), 6000);
+            win.Invoke(new Action(delegate { dragEnabled = false; resumeHoldClock = 0; SetClip("sit"); }));
+            Thread.Sleep(180);
             win.Invoke(new Action(delegate
             {
                 double sx, sy; GetHeadScreenCenter(out sx, out sy);
                 int ox = (int)Math.Round(sx), oy = (int)Math.Round(sy);
-                long offDown = CallFakeMouse(Native.WM_LBUTTONDOWN, ox, oy).ToInt64();
-                long offUp = CallFakeMouse(Native.WM_LBUTTONUP, ox, oy).ToInt64();
-                toggleOffPassthrough = (offDown == 0 && offUp == 0 && !dragging && !dragPending && !headHoverActive);
+                SetTestCursor(ox, oy);
+            }));
+            Thread.Sleep(100);
+            win.Invoke(new Action(delegate
+            {
+                Native.POINT mp; mp = GetEffectiveCursorPos();
+                long offDown = CallFakeMouse(Native.WM_LBUTTONDOWN, mp.X, mp.Y).ToInt64();
+                long offUp = CallFakeMouse(Native.WM_LBUTTONUP, mp.X, mp.Y).ToInt64();
+                toggleOffPassthrough = (offDown == 0 && offUp == 0 && !HitCatHead(mp.X, mp.Y) && !dragging && !dragPending && !headHoverActive);
             }));
 
             win.Invoke(new Action(delegate
             {
+                if (dragging || dragPending) CancelDragState();
                 if (yarnMode) ExitYarnMode(false);
-                Native.SetCursorPos(origCursor.X, origCursor.Y);
+                SetTestCursor(origCursor.X, origCursor.Y);
                 RestoreCursorModeNow();
+                if (cursors != null && cursors.DotApplied) cursors.RestoreOriginal();
                 if (origSettings != null) File.WriteAllBytes(settingsFile, origSettings);
                 LoadSettings();
             }));
+            Thread.Sleep(120);
 
-            allOk = followNoDrag && followPassThrough && followHintHidden && hitHeadOk && headHoverOk && hintBadgeOk
-                && downSwallowed && liftedOk && movedOk && releasedOk && multiPoseHitOk
+            allOk = followNoDrag && followPassThrough && followHintHidden
+                && headPointsAllOk && ringNearBallHeadOk && bodyExcludedOk && multiPoseSheetOk
+                && hitHeadOk && headHoverOk && hintBadgeOk && hintMatchesHitOk && hoverFreezePosOk && hoverPauseSwatOk
+                && instantClickNoHoverCacheOk && liftByMoveOk && downSwallowed && holdStillLiftsOk && headLockUnderCursorOk && releasedOk
+                && tapDownSwallowed && tapMeowOk && tapStaysInYarnOk && tapNotDraggingOk
+                && ballPriorityOk && releaseMode2Ok && badgePreviewsOk
                 && secondaryHitOk && secondaryDragOk && toggleOffPassthrough;
-            Log(string.Format("DragSummary followNoDrag={0} followPass={1} followHintHidden={2} hitHead={3} headHover={4} iconBadge={5} downSwallow={6} lifted={7} moved={8} ({9:F0}px) released={10} multiPose={11} secHit={12} secDrag={13} toggleOff={14} ALL_OK={15}",
-                followNoDrag, followPassThrough, followHintHidden, hitHeadOk, headHoverOk, hintBadgeOk, downSwallowed, liftedOk, movedOk, movedDist, releasedOk, multiPoseHitOk, secondaryHitOk, secondaryDragOk, toggleOffPassthrough, allOk));
+
+            string[] lines = {
+                "ALL_OK=" + (allOk ? "True" : "False"),
+                string.Format("followNoDrag={0} followPassThrough={1} followHintHidden={2}", followNoDrag, followPassThrough, followHintHidden),
+                string.Format("headPointsAllOk={0} (checked={1}, missed={2}) ringNearBallHeadOk={3} (annDirs={4}) bodyExcludedOk={5} multiPoseSheetOk={6}", headPointsAllOk, pointsChecked, pointsMissed, ringNearBallHeadOk, ringDirsPass, bodyExcludedOk, multiPoseSheetOk),
+                string.Format("hitHead={0} headHover={1} hintBadge={2} hintMatchesHit={3} hoverFreezePos={4} (drift={5:F2}px) hoverPauseSwat={6}", hitHeadOk, headHoverOk, hintBadgeOk, hintMatchesHitOk, hoverFreezePosOk, hoverDriftPx, hoverPauseSwatOk),
+                string.Format("instantClickNoHoverCache={0} liftByMove={1} (moved={2:F0}px) holdStillLifts={3} headLockUnderCursor={4} (maxErr={5:F2}px) downSwallow={6} released={7}", instantClickNoHoverCacheOk, liftByMoveOk, movedDist, holdStillLiftsOk, headLockUnderCursorOk, headLockMaxErr, downSwallowed, releasedOk),
+                string.Format("tapDownSwallowed={0} tapNotDragging={1} tapMeow={2} tapStaysInYarn={3}", tapDownSwallowed, tapNotDraggingOk, tapMeowOk, tapStaysInYarnOk),
+                string.Format("ballPriority={0} releaseMode2={1} badgePreviews={2} secondaryHit={3} secondaryDrag={4} toggleOffPassthrough={5}", ballPriorityOk, releaseMode2Ok, badgePreviewsOk, secondaryHitOk, secondaryDragOk, toggleOffPassthrough)
+            };
+            File.WriteAllLines(summaryPath, lines);
+            Log("DragSummary " + string.Join(" | ", lines));
         }
-        catch (Exception ex) { Log("DragTest err " + ex); }
+        catch (Exception ex)
+        {
+            try { File.WriteAllText(summaryPath, "ALL_OK=False\r\nException=" + ex); } catch { }
+            Log("DragTest err " + ex);
+            allOk = false;
+        }
+        finally
+        {
+            testVirtualMouse = false; origAutoTestIsolate = false;
+            try
+            {
+                win.Invoke(new Action(delegate
+                {
+                    try { if (dragging || dragPending) CancelDragState(); } catch { }
+                    try { if (yarnMode) ExitYarnMode(false); } catch { }
+                    try { RestoreCursorModeNow(); } catch { }
+                    try { if (cursors != null && cursors.DotApplied) cursors.RestoreOriginal(); } catch { }
+                    try { if (origSettings != null && File.Exists(settingsFile)) File.WriteAllBytes(settingsFile, origSettings); } catch { }
+                }));
+            }
+            catch { }
+        }
+        try { Thread.Sleep(200); } catch { }
+        Environment.Exit(allOk ? 0 : 2);
     }
 
     private void RunSettingsCaptureTest(string dir)
@@ -4913,7 +5512,7 @@ internal static class Program
             if (a.StartsWith("--actions-dir=")) actionsTestDirArg = a.Substring(14);
             if (a == "--bio-test") { bioTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorBioTest"); dbg = true; selfTest = 26; }
             if (a.StartsWith("--bio-dir=")) bioTestDirArg = a.Substring(10);
-            if (a == "--drag-test") { dragTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorDragTest"); dbg = true; selfTest = 26; }
+            if (a == "--drag-test") { dragTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorDragTest"); dbg = true; selfTest = 110; }
             if (a.StartsWith("--drag-dir=")) dragTestDirArg = a.Substring(11);
             if (a == "--orig-test") { origTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorOrigTest"); dbg = true; selfTest = 80; }
             if (a.StartsWith("--orig-dir=")) origTestDirArg = a.Substring(11);
