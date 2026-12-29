@@ -68,6 +68,9 @@ internal class PetAppContext : ApplicationContext
     private bool leapFarExcursionRolled = false;
     private double stillAnchorX = -100000, stillAnchorY = -100000;
     private double leapStartX = 0, leapStartY = 0, leapLandX = 0, leapLandY = 0, leapLiftPx = 0;
+    internal bool portalEnabled = true, portalSoundEnabled = true, portalMuteForTest = false;
+    internal PortalFx portalFx = null;
+    private double portalFreezeX = 0, portalFreezeY = 0, portalFreezeHeading = 0;
     private bool pendingPostMealWash = false, bioJustWokePending = false;
     private class PendingYarnKick { public double Rem; public double Str; public PendingYarnKick(double r, double st) { Rem = r; Str = st; } }
     private readonly List<PendingYarnKick> delayedYarnKicks = new List<PendingYarnKick>();
@@ -226,7 +229,12 @@ internal class PetAppContext : ApplicationContext
         baseDir = Path.GetDirectoryName(Application.ExecutablePath);
         framesDir = Path.Combine(baseDir, "frames");
         settingsFile = Path.Combine(baseDir, "settings.txt");
+        portalMuteForTest = (selfTestSeconds > 0);
+        portalFx = new PortalFx(framesDir, Path.Combine(baseDir, "sounds"));
+        portalFx.MuteSoundsForTest = portalMuteForTest;
         LoadSettings();
+        portalFx.PortalEnabled = portalEnabled;
+        portalFx.PortalSoundEnabled = portalSoundEnabled;
         ApplyOfflinePetDecay();
 
         s = petCanvasPx / CanvasSize;
@@ -398,6 +406,8 @@ internal class PetAppContext : ApplicationContext
                             case "leapMinDist": if (isD) leapMinDist = Clamp(dv, 250, 1000); break;
                             case "leapProb": if (isD) leapProb = Clamp(dv, 0, 1); break;
                             case "loafStillSec": if (isD) loafStillSec = Clamp(dv, 6, 30); break;
+                            case "portalEnabled": if (isB) portalEnabled = bv; break;
+                            case "portalSound": if (isB) portalSoundEnabled = bv; break;
                             case "bioEnabled": if (isB) bioEnabled = bv; break;
                             case "bioPreset": if (isI && iv >= 0 && iv <= 2) bioPreset = iv; break;
                             case "bioWake": if (isI && iv >= 0 && iv <= 23) bioWakeHour = iv; break;
@@ -502,6 +512,8 @@ internal class PetAppContext : ApplicationContext
             sb.Append("dragRelease=").Append(dragReleaseMode).Append('\n');
             sb.Append("dragHoldSec=").Append(InvD(dragHoldSec)).Append('\n');
             sb.Append("dragStayRadius=").Append(InvD(dragStayRadius)).Append('\n');
+            sb.Append("portalEnabled=").Append(portalEnabled).Append('\n');
+            sb.Append("portalSound=").Append(portalSoundEnabled).Append('\n');
             File.WriteAllText(settingsFile, sb.ToString());
         }
         catch { }
@@ -526,6 +538,8 @@ internal class PetAppContext : ApplicationContext
         trickFaceWashEnabled = true; trickLoafEnabled = true; trickSpinEnabled = true; trickYawnEnabled = true; trickBunnyEnabled = true;
         leapMinDist = 450; leapProb = 0.35; loafStillSec = 12;
         leapCooldown = 0; leapSlowWalkTimer = 0; loafCooldown = 6; loafMinHoldTimer = 0; leapFarExcursionRolled = false; leapLiftPx = 0;
+        portalEnabled = true; portalSoundEnabled = true;
+        if (portalFx != null) { portalFx.PortalEnabled = true; portalFx.PortalSoundEnabled = true; if (portalFx.Active) portalFx.FinishImmediately(coat, null); }
         bioEnabled = true; bioPreset = 0; bioWakeHour = 7; bioSleepHour = 23; bioSimTime = false; bioSimHour = 8.17; petHudEnabled = true; petUiStyle = 1;
         petHunger = 78; petEnergy = 84; petMood = 86; petXp = 0; petLastUtcTicks = DateTime.UtcNow.Ticks;
         clickPawEnabled = true; leftClickMode = 0; circleEnabled = true; yarnTempoScale = 1.0;
@@ -619,7 +633,7 @@ internal class PetAppContext : ApplicationContext
         {
             string k = keys[i];
             ToolStripMenuItem item = new ToolStripMenuItem(labels[i]);
-            item.Click += delegate { SetCoat(k); };
+            item.Click += delegate { RequestCoatChange(k); };
             menu.Items.Add(item);
             coatItems[i] = item;
         }
@@ -739,6 +753,74 @@ internal class PetAppContext : ApplicationContext
         if (dotEnabled && catVisible) cursors.ApplyDot();
         else if (cursors.DotApplied) cursors.RestoreOriginal();
         RefreshMenuChecks();
+    }
+
+    internal void RequestCoatChangePublic(string target) { RequestCoatChange(target); }
+
+    internal void RequestCoatChange(string target)
+    {
+        if (target != "white" && target != "black" && target != "orange") return;
+        if (portalFx == null) { if (target != coat) SetCoat(target); return; }
+        portalFx.PortalEnabled = portalEnabled;
+        portalFx.PortalSoundEnabled = portalSoundEnabled;
+        portalFx.MuteSoundsForTest = portalMuteForTest || runSelfTestSeconds > 0;
+
+        if (portalFx.Active)
+        {
+            if (!portalEnabled)
+            {
+                portalFx.FinishImmediately(target, delegate(string c) { SetCoat(c); });
+                RefreshMenuChecks();
+                return;
+            }
+            if (target == portalFx.ToCoat) return;
+            portalFx.QueuedCoat = target;
+            Log("Portal swap queued next target=" + target);
+            return;
+        }
+        if (!portalEnabled || target == coat)
+        {
+            if (target != coat) SetCoat(target);
+            return;
+        }
+        StartPortalSwapNow(target);
+    }
+
+    private void StartPortalSwapNow(string target)
+    {
+        portalFreezeX = posX; portalFreezeY = posY; portalFreezeHeading = heading;
+        dragPending = false; dragDemoActive = false; testHoldDragButton = false;
+        if (dragging) EndDrag();
+        if (yarnMode) ExitYarnMode(false);
+        awayMode = false; stayPutActive = false; resumeHoldClock = 0;
+        bioMealPlayTimer = 0; pendingPostMealWash = false; pendingDemoClip = null;
+        loafMinHoldTimer = 0; leapSlowWalkTimer = 0; pendingPaw = 0; bubbleClock = 0;
+        SetClip("idle"); clipClock = 0;
+        portalFx.PortalEnabled = portalEnabled;
+        portalFx.PortalSoundEnabled = portalSoundEnabled;
+        portalFx.MuteSoundsForTest = portalMuteForTest || runSelfTestSeconds > 0;
+        portalFx.Begin(coat, target);
+        Log("Portal swap start " + coat + " -> " + target);
+    }
+
+    internal void SetPortalEnabledState(bool v)
+    {
+        portalEnabled = v;
+        if (portalFx != null)
+        {
+            portalFx.PortalEnabled = v;
+            if (!v && portalFx.Active)
+                portalFx.FinishImmediately(null, delegate(string c) { SetCoat(c); });
+        }
+        RefreshMenuChecks();
+        SaveSettings();
+    }
+
+    internal void SetPortalSoundEnabledState(bool v)
+    {
+        portalSoundEnabled = v;
+        if (portalFx != null) portalFx.PortalSoundEnabled = v;
+        SaveSettings();
     }
 
     internal void SetCoat(string c)
@@ -1003,6 +1085,7 @@ internal class PetAppContext : ApplicationContext
 
     private void BeginDrag()
     {
+        if (portalFx != null && portalFx.Active) return;
         dragging = true; dragPending = false;
         loafMinHoldTimer = 0; loafCooldown = 8.0; leapSlowWalkTimer = 0;
         if (yarnMode) ExitYarnMode(false);
@@ -1131,6 +1214,7 @@ internal class PetAppContext : ApplicationContext
 
     private void EnterYarnMode(double cx, double cy)
     {
+        if (portalFx != null && portalFx.Active) return;
         petMood = Math.Min(100, petMood + 6);
         AddPetXp(4);
         bioSleepWakeGrace = Math.Max(bioSleepWakeGrace, 10.0);
@@ -1221,7 +1305,7 @@ internal class PetAppContext : ApplicationContext
 
     private bool CanStartAmbientTrick()
     {
-        return !yarnMode && !dragging && !dragPending && !stayPutActive && !awayMode && !bioEffectiveSleep && !bioHoldInPlace
+        return (portalFx == null || !portalFx.Active) && !yarnMode && !dragging && !dragPending && !stayPutActive && !awayMode && !bioEffectiveSleep && !bioHoldInPlace
             && !leftDown && pendingPaw == 0 && resumeHoldClock <= 0 && curClip != "loaf" && curClip != "leap"
             && (curClip == "idle" || curClip == "sit" || curClip == "walk");
     }
@@ -1615,6 +1699,26 @@ internal class PetAppContext : ApplicationContext
 
         ProcessHotkey();
 
+        if (portalFx != null && portalFx.Active)
+        {
+            try
+            {
+                portalFx.Update(dt,
+                    delegate(string targetCoat) { SetCoat(targetCoat); RefreshMenuChecks(); },
+                    delegate(string nextTarget)
+                    {
+                        if (!string.IsNullOrEmpty(nextTarget) && nextTarget != coat)
+                        {
+                            if (portalEnabled) StartPortalSwapNow(nextTarget);
+                            else SetCoat(nextTarget);
+                        }
+                    });
+            }
+            catch (Exception pex) { Log("Portal update err: " + pex); }
+            pendingPaw = 0; awayMode = false; stayPutActive = false; yarnKickPending = false;
+            leapSlowWalkTimer = 0; loafMinHoldTimer = 0; resumeHoldClock = 0;
+        }
+
         if (pendingExitYarn)
         {
             pendingExitYarn = false;
@@ -1686,7 +1790,7 @@ internal class PetAppContext : ApplicationContext
         if (bubbleClock > 0) bubbleClock = Math.Max(0, bubbleClock - dt);
         if (landSquashClock > 0) landSquashClock = Math.Max(0, landSquashClock - dt);
 
-        if (pendingPaw != 0)
+        if (pendingPaw != 0 && (portalFx == null || !portalFx.Active))
         {
             int p = pendingPaw; pendingPaw = 0;
             if (!yarnMode && !dragging) TriggerPaw(p);
@@ -1736,7 +1840,7 @@ internal class PetAppContext : ApplicationContext
             }
         }
         if (trueMouseDist < 0.7 * leapMinDist * s) leapFarExcursionRolled = false;
-        else if (!leapFarExcursionRolled && trueMouseDist >= leapMinDist * s)
+        else if (!leapFarExcursionRolled && trueMouseDist >= leapMinDist * s && (portalFx == null || !portalFx.Active))
         {
             leapFarExcursionRolled = true;
             if (trickLeapEnabled && leapCooldown <= 0 && CanStartAmbientTrick())
@@ -1791,7 +1895,11 @@ internal class PetAppContext : ApplicationContext
         if (returnEaseClock > 0) returnEaseClock = Math.Max(0, returnEaseClock - dt);
 
         double targetX, targetY, deadZone, maxSpd, gain, tauAcc;
-        if (curClip == "leap" && !dragging)
+        if (portalFx != null && portalFx.Active)
+        {
+            targetX = portalFreezeX; targetY = portalFreezeY; deadZone = 0; maxSpd = 0; gain = 0; tauAcc = 0.05;
+        }
+        else if (curClip == "leap" && !dragging)
         {
             targetX = posX; targetY = posY;
             deadZone = 0; maxSpd = 0; gain = 0; tauAcc = 0.1;
@@ -1855,6 +1963,10 @@ internal class PetAppContext : ApplicationContext
         velY += (desVy - velY) * aAlpha;
         posX += velX * dt;
         posY += velY * dt;
+        if (portalFx != null && portalFx.Active)
+        {
+            posX = portalFreezeX; posY = portalFreezeY; velX = 0; velY = 0; heading = portalFreezeHeading;
+        }
         double vx = velX, vy = velY;
         double speed = Math.Sqrt(vx * vx + vy * vy);
         double distCursor = distT;
@@ -1975,6 +2087,11 @@ internal class PetAppContext : ApplicationContext
                     idleClock = 0;
                 }
             }
+        }
+        else if (portalFx != null && portalFx.Active)
+        {
+            idleClock = 0; resumeHoldClock = 0; walkStartTimer = 0; walkOffTimer = 0; runHoldTimer = 0; pendingPaw = 0;
+            if (curClip != "idle") { SetClip("idle"); PreloadCurrentClipFrames(); }
         }
         else if (yarnMode)
         {
@@ -2231,6 +2348,221 @@ internal class PetAppContext : ApplicationContext
 
 
     internal void StartBioTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { RunBioAutoTest(dir); }); }
+
+    internal void StartPortalTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { RunPortalAutoTest(dir); }); }
+
+    private Bitmap CloneCanvasComposited(Color bg)
+    {
+        Bitmap copy = new Bitmap(winPx, winPx, PixelFormat.Format32bppArgb);
+        using (Graphics cg = Graphics.FromImage(copy))
+        {
+            cg.Clear(bg);
+            cg.DrawImage(canvas, 0, 0, winPx, winPx);
+        }
+        return copy;
+    }
+
+    private void RunPortalAutoTest(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            Thread.Sleep(1200);
+            byte[] origSettings = File.Exists(settingsFile) ? File.ReadAllBytes(settingsFile) : null;
+            string origCoat = coat;
+            bool soundsOk = false, wavLoudOk = false;
+            List<Bitmap> shots = new List<Bitmap>();
+            List<double> shotTimes = new List<double>();
+
+            win.Invoke(new Action(delegate
+            {
+                portalEnabled = true; portalSoundEnabled = true; portalMuteForTest = true;
+                portalFx.PortalEnabled = true; portalFx.PortalSoundEnabled = true; portalFx.MuteSoundsForTest = true;
+                Rectangle wa = Screen.FromPoint(new Point((int)posX, (int)posY)).WorkingArea;
+                posX = wa.Left + wa.Width * 0.42; posY = wa.Top + wa.Height * 0.56;
+                portalFreezeX = posX; portalFreezeY = posY;
+                win.SetBounds((int)(posX - winPx * 0.5), (int)(posY - winPx * 0.8), winPx, winPx);
+                SetCoat("white");
+            }));
+            Thread.Sleep(500);
+
+            // 0. Sound assets decode & amplitude check (without playing aloud during automated test)
+            int openLen = 0, battleLen = 0;
+            soundsOk = portalFx.VerifySoundsLoadable(out openLen, out battleLen);
+            try
+            {
+                byte[] wb = File.ReadAllBytes(Path.Combine(Path.Combine(baseDir, "sounds"), "laowu_battle.wav"));
+                int peak = 0;
+                for (int i = 44; i + 1 < wb.Length; i += 2)
+                {
+                    short v = (short)(wb[i] | (wb[i + 1] << 8));
+                    int av = Math.Abs((int)v);
+                    if (av > peak) peak = av;
+                }
+                wavLoudOk = peak > 6000; // non-silent real cat barks
+                Log("WAV peak amplitude=" + peak);
+            }
+            catch { }
+
+            // 1. Normal portal swap with timeline storyboard capture
+            win.Invoke(new Action(delegate { RequestCoatChangePublic("orange"); }));
+            bool started = false, delayedCommitOk = true;
+            win.Invoke(new Action(delegate
+            {
+                started = portalFx.Active;
+                if (!portalFx.Active || coat != "white") delayedCommitOk = false;
+            }));
+
+            double[] capAt = new double[] { 0.28, 0.98, 1.50, 2.18, 2.46, 2.80, 3.45, 3.68, 4.12 };
+            int nextCap = 0;
+            int waited = 0;
+            while (waited < 8000)
+            {
+                Thread.Sleep(25); waited += 25;
+                double curT = 0; bool act = false;
+                win.Invoke(new Action(delegate { curT = portalFx.Time; act = portalFx.Active; }));
+                while (nextCap < capAt.Length && curT >= capAt[nextCap] && act)
+                {
+                    double expectedT = capAt[nextCap];
+                    using (ManualResetEventSlim ev = new ManualResetEventSlim(false))
+                    {
+                        Bitmap[] holder = new Bitmap[1];
+                        win.Invoke(new Action(delegate
+                        {
+                            try { holder[0] = CloneCanvasComposited(Color.FromArgb(243, 244, 248)); } catch { }
+                            ev.Set();
+                        }));
+                        ev.Wait(1000);
+                        if (holder[0] != null)
+                        {
+                            holder[0].Save(Path.Combine(dir, string.Format("portal_t{0:00}.png", nextCap)), ImageFormat.Png);
+                            shots.Add(holder[0]);
+                            shotTimes.Add(expectedT);
+                        }
+                    }
+                    nextCap++;
+                }
+                if (!act && waited > 600) break;
+            }
+            Thread.Sleep(400);
+            string coatAfter1 = ""; bool inactiveAfter1 = false, settingsHasCoat = false, renderAfterOk = false;
+            win.Invoke(new Action(delegate
+            {
+                coatAfter1 = coat; inactiveAfter1 = !portalFx.Active;
+                renderAfterOk = lastOpaquePixels > 12000 && lastUlwOk == 1;
+                SetCoat(coat);
+            }));
+            Thread.Sleep(250);
+            try { settingsHasCoat = File.ReadAllText(settingsFile).Contains("coat=orange"); } catch { }
+            win.Invoke(new Action(delegate { renderAfterOk = renderAfterOk && lastOpaquePixels > 12000; }));
+
+            int savedFrameCount = shots.Count;
+            // Build 3x3 storyboard contact sheet from composited captures
+            if (shots.Count > 0)
+            {
+                int cols = 3, rows = (int)Math.Ceiling(shots.Count / 3.0), cell = winPx, pad = 12;
+                using (Bitmap sheet = new Bitmap(cols * cell + (cols + 1) * pad, rows * cell + (rows + 1) * pad, PixelFormat.Format32bppArgb))
+                using (Graphics sg = Graphics.FromImage(sheet))
+                {
+                    sg.Clear(Color.FromArgb(232, 235, 243));
+                    for (int i = 0; i < shots.Count; i++)
+                    {
+                        int cx = pad + (i % cols) * (cell + pad), cy = pad + (i / cols) * (cell + pad);
+                        sg.DrawImage(shots[i], cx, cy, cell, cell);
+                        using (Pen bp = new Pen(Color.FromArgb(215, 220, 232), 1.5f)) sg.DrawRectangle(bp, cx, cy, cell, cell);
+                    }
+                    sheet.Save(Path.Combine(dir, "portal_storyboard.png"), ImageFormat.Png);
+                }
+            }
+            foreach (Bitmap b in shots) b.Dispose();
+            shots.Clear();
+
+            // 2. Queue a second coat while first portal is running -> must play two sequential swaps, never leak textures
+            win.Invoke(new Action(delegate { SetCoat("white"); RequestCoatChangePublic("black"); }));
+            Thread.Sleep(650);
+            bool queuedFlagOk = false;
+            win.Invoke(new Action(delegate
+            {
+                RequestCoatChangePublic("white");
+                queuedFlagOk = portalFx.Active && portalFx.QueuedCoat == "white";
+            }));
+            bool queueDoneOk = false;
+            int w2 = 0;
+            while (w2 < 14000)
+            {
+                Thread.Sleep(80); w2 += 80;
+                string cNow = ""; bool act = false, hasQ = false;
+                win.Invoke(new Action(delegate { cNow = coat; act = portalFx.Active; hasQ = portalFx.QueuedCoat != null; }));
+                if (!act && !hasQ && cNow == "white") { queueDoneOk = true; break; }
+            }
+
+            // 3. Portal disabled -> instant swap with no portal
+            bool instantOk = false;
+            win.Invoke(new Action(delegate
+            {
+                SetPortalEnabledState(false);
+                RequestCoatChangePublic("black");
+                instantOk = !portalFx.Active && coat == "black";
+                SetPortalEnabledState(true);
+            }));
+
+            // 4. Disabling portal mid-scene finishes immediately and commits target coat
+            bool cancelOk = false;
+            win.Invoke(new Action(delegate { RequestCoatChangePublic("orange"); }));
+            Thread.Sleep(500);
+            win.Invoke(new Action(delegate
+            {
+                SetPortalEnabledState(false);
+                cancelOk = !portalFx.Active && coat == "orange" && portalFx.QueuedCoat == null;
+                SetPortalEnabledState(true);
+            }));
+
+            // 5. Persistence of portalEnabled / portalSound
+            bool persistOk = false;
+            win.Invoke(new Action(delegate
+            {
+                portalEnabled = false; portalSoundEnabled = false; SaveSettings();
+                portalEnabled = true; portalSoundEnabled = true;
+                LoadSettings();
+                persistOk = !portalEnabled && !portalSoundEnabled;
+                portalEnabled = true; portalSoundEnabled = true;
+                portalFx.PortalEnabled = true; portalFx.PortalSoundEnabled = true;
+                SaveSettings();
+            }));
+
+            // Restore user settings & original coat cleanly (SetCoat clears public frameCache, LoadSettings restores fields)
+            win.Invoke(new Action(delegate
+            {
+                SetCoat(origCoat);
+                if (origSettings != null) File.WriteAllBytes(settingsFile, origSettings);
+                LoadSettings();
+                SetCoat(coat);
+                portalFx.PortalEnabled = portalEnabled;
+                portalFx.PortalSoundEnabled = portalSoundEnabled;
+                if (!dotEnabled && cursors.DotApplied) cursors.RestoreOriginal();
+            }));
+
+            bool allOk = soundsOk && wavLoudOk && started && delayedCommitOk && coatAfter1 == "orange" && inactiveAfter1
+                && settingsHasCoat && renderAfterOk && shotsCleanedCheck(dir) && queuedFlagOk && queueDoneOk
+                && instantOk && cancelOk && persistOk;
+            Log("PortalSummary soundsOk=" + soundsOk + " wavLoudOk=" + wavLoudOk + " started=" + started
+                + " delayedCommitOk=" + delayedCommitOk + " coatAfter1=" + coatAfter1 + " settingsHasCoat=" + settingsHasCoat
+                + " renderAfterOk=" + renderAfterOk + " storyboardFrames=" + savedFrameCount + " storyboardFileOk=" + File.Exists(Path.Combine(dir, "portal_storyboard.png"))
+                + " queuedFlagOk=" + queuedFlagOk + " queueDoneOk=" + queueDoneOk + " instantOk=" + instantOk
+                + " cancelOk=" + cancelOk + " persistOk=" + persistOk + " ALL_OK=" + allOk);
+            Environment.Exit(allOk ? 0 : 2);
+        }
+        catch (Exception ex)
+        {
+            Log("RunPortalAutoTest err: " + ex);
+            try { Environment.Exit(3); } catch { }
+        }
+    }
+
+    private static bool shotsCleanedCheck(string dir)
+    {
+        try { return File.Exists(Path.Combine(dir, "portal_storyboard.png")); } catch { return false; }
+    }
 
     private void RunBioAutoTest(string dir)
     {
@@ -3006,6 +3338,12 @@ internal class PetAppContext : ApplicationContext
             g.SmoothingMode = SmoothingMode.HighQuality;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            if (portalFx != null && portalFx.Active)
+            {
+                portalFx.Draw(g, winPx, petUiStyle == 1);
+            }
+            else
+            {
             if (withYarn)
             {
                 DrawYarnStringAndShadow(g, winX, winY);
@@ -3048,12 +3386,13 @@ internal class PetAppContext : ApplicationContext
                 ActionFx.DrawBubble(g, bubbleText, 150f, 22f, Color.FromArgb(235, 175, 44), petUiStyle == 1);
                 g.Restore(bgs);
             }
+            }
             if (petHudEnabled)
             {
                 float sc2 = (float)(winPx / 300.0);
                 GraphicsState hgs = g.Save();
                 g.ScaleTransform(sc2, sc2);
-                string stTxt = BioPet.ShortStatus(bioEffectiveSleep ? "sleep" : bioPhase, curClip, petHunger, petEnergy, petMood);
+                string stTxt = (portalFx != null && portalFx.Active) ? "换肤彩蛋中" : BioPet.ShortStatus(bioEffectiveSleep ? "sleep" : bioPhase, curClip, petHunger, petEnergy, petMood);
                 BioPet.DrawHudBadge(g, 150f, 271f, GetPetLevel(), petHunger, petEnergy, stTxt, Color.FromArgb(235, 175, 44), petUiStyle);
                 g.Restore(hgs);
             }
@@ -3099,6 +3438,7 @@ internal class PetAppContext : ApplicationContext
         try { RestoreCursorModeNow(); } catch { }
         try { if (cursors != null && cursors.DotApplied) cursors.RestoreOriginal(); } catch { }
         try { ClearFrameCache(); } catch { }
+        try { if (portalFx != null) portalFx.DisposeAll(); } catch { }
         if (yarnFrames != null) { foreach (Bitmap b in yarnFrames) if (b != null) b.Dispose(); yarnFrames = null; }
         if (tray != null) { try { tray.Visible = false; tray.Icon.Dispose(); tray.Dispose(); } catch { } }
         if (oldObj != IntPtr.Zero) Native.SelectObject(memDc, oldObj);
@@ -3118,9 +3458,11 @@ internal static class Program
         Native.EnableBestDpiAwareness();
         int selfTest = 0;
         bool dbg = false, yarnTest = false;
-        string settingsShotDir = null, dragTestDirArg = null, actionsTestDirArg = null, bioTestDirArg = null;
+        string settingsShotDir = null, dragTestDirArg = null, actionsTestDirArg = null, bioTestDirArg = null, portalTestDirArg = null;
         foreach (string a in args)
         {
+            if (a == "--portal-test") { portalTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorPortalTest"); dbg = true; selfTest = 40; }
+            if (a.StartsWith("--portal-dir=")) portalTestDirArg = a.Substring(13);
             if (a == "--selftest") selfTest = 25;
             if (a.StartsWith("--selftest:")) int.TryParse(a.Substring(11), out selfTest);
             if (a.StartsWith("--secs=")) int.TryParse(a.Substring(7), out selfTest);
@@ -3141,6 +3483,7 @@ internal static class Program
         if (dragTestDirArg != null) ctx.StartDragTestExternal(dragTestDirArg);
         if (actionsTestDirArg != null) ctx.StartActionsTestExternal(actionsTestDirArg);
         if (bioTestDirArg != null) ctx.StartBioTestExternal(bioTestDirArg);
+        if (portalTestDirArg != null) ctx.StartPortalTestExternal(portalTestDirArg);
         Application.Run(ctx);
     }
 }

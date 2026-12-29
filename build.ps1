@@ -1,4 +1,4 @@
-﻿# 一键从源码构建 Cat Cursor 桌面小猫（无需安装 Visual Studio，使用 Windows 自带 .NET Framework 编译器）
+# 一键从源码构建 Cat Cursor 桌面小猫（无需安装 Visual Studio，使用 Windows 自带 .NET Framework 编译器）
 # 用法：在 PowerShell 中运行  .\build.ps1
 
 $ErrorActionPreference = "Stop"
@@ -27,7 +27,7 @@ Write-Host "2/4 编译 CatCursorPet.exe ..."
     "/out:$desktop\CatCursorPet.exe" `
     (Join-Path $srcDir "Native.cs") (Join-Path $srcDir "PetModels.cs") `
     (Join-Path $srcDir "PetMain.cs") (Join-Path $srcDir "SettingsForm.cs") `
-    (Join-Path $srcDir "ActionFx.cs") (Join-Path $srcDir "BioPet.cs")
+    (Join-Path $srcDir "ActionFx.cs") (Join-Path $srcDir "BioPet.cs") (Join-Path $srcDir "PortalFx.cs")
 if ($LASTEXITCODE -ne 0) { throw "CatCursorPet.exe 编译失败" }
 
 Write-Host "3/4 打包安装资源 payload.zip ..."
@@ -37,6 +37,7 @@ foreach ($fn in @("CatCursorPet.exe", "Uninstall.exe", "使用说明.txt", "启�
     Copy-Item -LiteralPath (Join-Path $desktop $fn) -Destination (Join-Path $stage $fn)
 }
 Copy-Item -LiteralPath (Join-Path $desktop "frames") -Destination (Join-Path $stage "frames") -Recurse
+if (Test-Path (Join-Path $desktop "sounds")) { Copy-Item -LiteralPath (Join-Path $desktop "sounds") -Destination (Join-Path $stage "sounds") -Recurse }
 $payloadZip = Join-Path $instSrcDir "payload.zip"
 if (Test-Path $payloadZip) { Remove-Item -LiteralPath $payloadZip -Force }
 [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $payloadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
@@ -52,3 +53,4 @@ $res2 = "/resource:$instSrcDir\preview.png,preview.png"
 if ($LASTEXITCODE -ne 0) { throw "安装器编译失败" }
 
 Write-Host "构建完成：$root\CatCursor_Setup.exe" -ForegroundColor Green
+

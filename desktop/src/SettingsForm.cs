@@ -700,6 +700,8 @@ internal class SettingsForm : Form
         else if (key == "bioEnabled") app.bioEnabled = val;
         else if (key == "bioSimTime") app.bioSimTime = val;
         else if (key == "petHudEnabled") app.petHudEnabled = val;
+        else if (key == "portalEnabled") app.SetPortalEnabledState(val);
+        else if (key == "portalSound") app.SetPortalSoundEnabledState(val);
         AfterAnyChange();
         if (key == "dotEnabled" || key == "catVisible") RefreshControlsLight();
     }
@@ -877,6 +879,8 @@ internal class SettingsForm : Form
 
     private void BuildLookPage(Panel p)
     {
+        p.AutoScroll = true;
+        p.AutoScrollMinSize = new Size(0, 786);
         ModernCard card1 = new ModernCard();
         card1.Title = "猫咪皮肤与大小";
         card1.SetBounds(0, 0, 648, 266);
@@ -891,7 +895,7 @@ internal class SettingsForm : Form
             SkinCard c = new SkinCard(keys[i], names[i], descs[i], MakeCatThumb(keys[i], 120));
             c.SetBounds(22 + i * 205, 50, 194, 78);
             string kk = keys[i];
-            c.CardClick += delegate { app.SetCoat(kk); pCacheCoat = ""; AfterAnyChange(); RefreshControlsLight(); };
+            c.CardClick += delegate { app.RequestCoatChangePublic(kk); AfterAnyChange(); RefreshControlsLight(); };
             card1.Controls.Add(c);
             skinCards[i] = c;
         }
@@ -988,6 +992,36 @@ internal class SettingsForm : Form
         tAuto.CheckedChanged += delegate { if (!syncing) applyToggle("autoStart", tAuto.Checked, false); };
         card3.Controls.Add(tAuto);
         checks["autoStart"] = tAuto;
+
+        ModernCard card4 = new ModernCard();
+        card4.Title = "传送门换肤彩蛋";
+        card4.SetBounds(0, 620, 648, 150);
+        p.Controls.Add(card4);
+
+        MakeLabel(card4, "换皮肤时从传送门走出新猫（双猫打架彩蛋）", UiStyle.FBody, UiStyle.InkSoft, 22, 44, 480, 26, ContentAlignment.MiddleLeft);
+        ToggleSwitch tPort = new ToggleSwitch();
+        tPort.SetBounds(586, 47, 40, 22);
+        tPort.CheckedChanged += delegate { if (!syncing) applyToggle("portalEnabled", tPort.Checked, true); };
+        card4.Controls.Add(tPort);
+        checks["portalEnabled"] = tPort;
+        MakeDivider(card4, 22, 76, 604);
+        MakeLabel(card4, "彩蛋音效（“老吴老吴老吴”与传送门）", UiStyle.FBody, UiStyle.InkSoft, 22, 88, 480, 26, ContentAlignment.MiddleLeft);
+        ToggleSwitch tPortSnd = new ToggleSwitch();
+        tPortSnd.SetBounds(586, 91, 40, 22);
+        tPortSnd.CheckedChanged += delegate { if (!syncing) applyToggle("portalSound", tPortSnd.Checked, true); };
+        card4.Controls.Add(tPortSnd);
+        checks["portalSound"] = tPortSnd;
+        MakeLabel(card4, "关闭后恢复原版立即换肤", UiStyle.FSmall, UiStyle.Muted, 22, 120, 360, 24, ContentAlignment.MiddleLeft);
+        RoundButton bDemoPortal = new RoundButton();
+        bDemoPortal.Text = "演示换肤彩蛋"; bDemoPortal.Font = UiStyle.FSmall; bDemoPortal.PrimaryStyle = true;
+        bDemoPortal.SetBounds(432, 112, 194, 32);
+        bDemoPortal.Click += delegate
+        {
+            string next = app.coat == "white" ? "orange" : (app.coat == "orange" ? "black" : "white");
+            app.RequestCoatChangePublic(next);
+            AfterAnyChange();
+        };
+        card4.Controls.Add(bDemoPortal);
     }
 
     private void BuildActionPage(Panel p)
@@ -2364,6 +2398,8 @@ internal class SettingsForm : Form
             checks["bioEnabled"].Checked = app.bioEnabled;
             checks["bioSimTime"].Checked = app.bioSimTime;
             checks["petHudEnabled"].Checked = app.petHudEnabled;
+            checks["portalEnabled"].Checked = app.portalEnabled;
+            checks["portalSound"].Checked = app.portalSoundEnabled;
             cbDragRelease.SelectedIndex = Math.Max(0, Math.Min(2, app.dragReleaseMode));
             cbLeftMode.SelectedIndex = Math.Max(0, Math.Min(3, app.leftClickMode));
 
