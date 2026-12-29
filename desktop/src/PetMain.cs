@@ -135,6 +135,9 @@ internal class PetAppContext : ApplicationContext
     internal double dragStayRadius = 300;
     internal bool dragging = false;
     private bool dragPending = false, swallowDragLeftUp = false, pendingHeadPat = false;
+    private volatile bool swallowedLeftHeld = false; // true between swallowed LBUTTONDOWN and matching LBUTTONUP
+    private int hookDownSeen = 0, hookUpSeen = 0;
+    internal bool IsSwallowedLeftHeldPublic() { return swallowedLeftHeld; }
     private long dragPendingStartMs = 0;
     internal bool testHoldDragButton = false;
     private double dragTargetX = 0, dragTargetY = 0;
@@ -999,11 +1002,13 @@ internal class PetAppContext : ApplicationContext
             if (msg == Native.WM_LBUTTONDOWN)
             {
                 dbgLDowns++;
+                hookDownSeen++;
                 int mx = Marshal.ReadInt32(lParam, 0), my = Marshal.ReadInt32(lParam, 4);
                 if (yarnMode && catVisible && HitYarnBall(mx, my))
                 {
                     // Hold to drag yarn ball (Drag yarn); a clean click without movement recalls the cat & meows
                     swallowYarnLeftUp = true;
+                    swallowedLeftHeld = true;
                     yarnBallHeld = true; yarnDragMoved = false;
                     yarnDragStartX = mx; yarnDragStartY = my;
                     yarnGrabOffX = mx - (yarnHomeX + ballOffX); yarnGrabOffY = my - (yarnHomeY + ballOffY);
@@ -1036,6 +1041,7 @@ internal class PetAppContext : ApplicationContext
                     dragStartMx = mx; dragStartMy = my;
                     dragPendingStartMs = Environment.TickCount;
                     swallowDragLeftUp = true; dragPending = true;
+                    swallowedLeftHeld = true;
                     dragGrabDx = posX - mx; dragGrabDy = posY - my;
                     leftDown = false; pendingPaw = 0; stayPutActive = false;
                     pendingHeadPat = false;
@@ -1047,6 +1053,8 @@ internal class PetAppContext : ApplicationContext
             }
             else if (msg == Native.WM_LBUTTONUP)
             {
+                swallowedLeftHeld = false; // always clear hold on real UP before any early return
+                hookUpSeen++;
                 if (swallowDragLeftUp)
                 {
                     swallowDragLeftUp = false;
@@ -1484,6 +1492,7 @@ internal class PetAppContext : ApplicationContext
     {
         if (dragging) EndDrag();
         dragPending = false; swallowDragLeftUp = false;
+        swallowedLeftHeld = false;
         dragDemoActive = false; testHoldDragButton = false;
         liftHeightPx = 0; swingAngle = 0;
         RestoreCursorModeNow();
@@ -1612,10 +1621,35 @@ internal class PetAppContext : ApplicationContext
         Log("EnterYarnMode home=(" + yarnHomeX.ToString("F0") + "," + yarnHomeY.ToString("F0") + ") target=(" + yarnTargetX.ToString("F0") + "," + yarnTargetY.ToString("F0") + ")");
     }
 
+    private void RecomputeYarnTargetFromHome(bool retargetHeading)
+    {
+        if (!yarnMode) return;
+        Rectangle wa = Screen.FromPoint(new Point((int)Math.Round(yarnHomeX), (int)Math.Round(yarnHomeY))).WorkingArea;
+        yarnHomeX = Math.Min(wa.Right - 36 * s, Math.Max(wa.Left + 36 * s, yarnHomeX));
+        yarnHomeY = Math.Min(wa.Bottom - 34 * s, Math.Max(wa.Top + 34 * s, yarnHomeY));
+        if (retargetHeading)
+        {
+            double h0 = Math.Atan2(yarnHomeX - posX, yarnHomeY - posY);
+            if (h0 > 1.1) h0 = 1.1; if (h0 < -1.1) h0 = -1.1;
+            yarnHeading = h0;
+        }
+        double catGX = posX - Math.Sin(yarnHeading) * (42 * s);
+        double catGY = posY + (86 - Math.Cos(yarnHeading) * 26) * s;
+        double a = Math.Atan2(yarnHomeX - catGX, yarnHomeY - catGY);
+        if (a > 1.1) a = 1.1; if (a < -1.1) a = -1.1;
+        double desiredFootX = yarnHomeX - Math.Sin(a) * (50 * s);
+        double desiredFootY = yarnHomeY - Math.Cos(a) * (28 * s);
+        double tx = desiredFootX + Math.Sin(a) * (42 * s);
+        double ty = desiredFootY - (86 - Math.Cos(a) * 26) * s;
+        yarnTargetX = Math.Min(wa.Right - 80 * s, Math.Max(wa.Left + 80 * s, tx));
+        yarnTargetY = Math.Min(wa.Bottom - 55 * s, Math.Max(wa.Top + 105 * s, ty));
+    }
+
     private void ExitYarnMode(bool happyMeow)
     {
         headHoverActive = false; try { if (handOverlay != null) handOverlay.HideBadge(); } catch { } try { if (yarnOverlay != null) yarnOverlay.HideBadge(); } catch { }
         yarnMode = false; yarnSettled = false; yarnKickPending = false; delayedYarnKicks.Clear();
+        if (dragPending && !dragging) { dragPending = false; swallowDragLeftUp = false; }
         returnEaseClock = 1.4;
         walkStartTimer = 0; walkOffTimer = 0; runHoldTimer = 0;
         resumeHoldClock = happyMeow ? 1.15 : 0;
@@ -2333,9 +2367,11 @@ internal class PetAppContext : ApplicationContext
                 bioSleepWakeGrace = Math.Max(bioSleepWakeGrace, 8.0);
             }
         }
-        if ((dragging || dragPending) && !testHoldDragButton && !dragDemoActive && (GetAsyncKeyState(0x01) & 0x8000) == 0)
+        // Swallowed WM_LBUTTONDOWN makes GetAsyncKeyState(VK_LBUTTON) read UP even while button is physically held.
+        // Use hook-tracked swallowedLeftHeld as source of truth so real drags are never cancelled on first tick.
+        if ((dragging || dragPending) && !testHoldDragButton && !dragDemoActive && !swallowedLeftHeld)
         {
-            if (dragging) EndDrag(); else dragPending = false;
+            if (dragging) EndDrag(); else { dragPending = false; swallowDragLeftUp = false; }
         }
         if (bubbleClock > 0) bubbleClock = Math.Max(0, bubbleClock - dt);
         if (landSquashClock > 0) landSquashClock = Math.Max(0, landSquashClock - dt);
@@ -2510,11 +2546,19 @@ internal class PetAppContext : ApplicationContext
             yarnEnterTimer += dt;
             double ytdx = yarnTargetX - posX, ytdy = yarnTargetY - posY;
             double distYarnT = Math.Sqrt(ytdx * ytdx + ytdy * ytdy);
-            if (!yarnSettled && (distYarnT < 20 * s || yarnEnterTimer > 3.2)) yarnSettled = true;
+            // Settle only when actually next to the ball (3.2s timer previously parked cat far away across screens)
+            if (!yarnSettled && distYarnT < 20 * s) yarnSettled = true;
+            if (!yarnSettled && yarnBallHeld && yarnDragMoved) RecomputeYarnTargetFromHome(false);
             targetX = yarnSettled ? posX : yarnTargetX;
             targetY = yarnSettled ? posY : yarnTargetY;
             deadZone = yarnSettled ? 2 * s : 8 * s;
-            maxSpd = 380 * s; gain = yarnSettled ? 8.0 : 3.4; tauAcc = 0.14;
+            if (yarnSettled || distYarnT <= 240 * s) { maxSpd = 380 * s; gain = yarnSettled ? 8.0 : 3.4; tauAcc = 0.14; }
+            else
+            {
+                // Brisk trot/run when ball is far away (e.g. placed or dragged onto another monitor)
+                maxSpd = Math.Min(Math.Max(380 * s, maxSpeedBase * 0.8 * s), 920 * s);
+                gain = 5.4; tauAcc = 0.11;
+            }
         }
         else if (resumeHoldClock > 0)
         {
@@ -2941,7 +2985,7 @@ internal class PetAppContext : ApplicationContext
         if (yarnMode && yarnBallHeld)
         {
             // Lost-release guard (button physically released without hook up reaching us)
-            if (!testHoldYarnButton && (GetAsyncKeyState(0x01) & 0x8000) == 0 && (nowSecAbs - yarnHoldStartSec) > 0.12)
+            if (!testHoldYarnButton && !swallowedLeftHeld && (nowSecAbs - yarnHoldStartSec) > 0.12)
             {
                 if (yarnDragMoved && !pendingExitYarn) ApplyYarnReleaseFlick();
                 yarnBallHeld = false;
@@ -2972,14 +3016,26 @@ internal class PetAppContext : ApplicationContext
                     ballOffX *= Math.Max(0.0, 1.0 - dt * 10.0);
                     ballOffY *= Math.Max(0.0, 1.0 - dt * 10.0);
                     ballH = Math.Max(0, ballH * Math.Max(0.0, 1.0 - dt * 8.0));
-                    yarnTargetX = posX; yarnTargetY = posY; yarnSettled = true;
-                    // Cat watches/chases moving yarn and bats at it eagerly
+                    double bdxHome = yarnHomeX - (posX - Math.Sin(heading) * 42 * s);
+                    double bdyHome = yarnHomeY - (posY + (86 - Math.Cos(heading) * 26) * s);
+                    double ballFromPaws = Math.Sqrt(bdxHome * bdxHome + bdyHome * bdyHome);
+                    if (ballFromPaws > 150 * s)
+                    {
+                        // Ball carried far away: run after it instead of staying pinned where we stood
+                        yarnSettled = false; yarnEnterTimer = 0;
+                        RecomputeYarnTargetFromHome(true);
+                    }
+                    else
+                    {
+                        yarnTargetX = posX; yarnTargetY = posY; yarnSettled = true;
+                    }
+                    // Cat turns to follow moving yarn
                     if (Math.Abs(yarnDragVelX) + Math.Abs(yarnDragVelY) > 40)
                     {
                         double thY = Math.Atan2((yarnHomeY + 20) - posY, (yarnHomeX) - posX);
                         heading = WrapAngle(heading + WrapAngle(thY - heading) * (1.0 - Math.Exp(-dt / 0.12)));
                     }
-                    if (!IsPaw(curClip) && curClip != "pounce" && curClip != "stretch" && curClip != "meow")
+                    if (yarnSettled && ballFromPaws < 110 * s && !IsPaw(curClip) && curClip != "pounce" && curClip != "stretch" && curClip != "meow")
                     {
                         yarnPlayTimer += dt;
                         if (yarnPlayTimer >= 0.52 * yarnTempoScale)
@@ -3083,10 +3139,18 @@ internal class PetAppContext : ApplicationContext
         ballVx += vx; ballVy += vy;
         double hop = Clamp(Math.Abs(yarnDragVelX) * 0.12 + 110, 90, 240) * s;
         if (hop > ballVz) ballVz = hop;
-        // Cat chases the thrown ball excitedly
-        yarnTargetX = posX; yarnTargetY = posY; yarnSettled = true;
+        // Cat walks/runs over to wherever the yarn ball was dropped, then settles and plays with it
+        yarnEnterTimer = 0;
         double txYarn = yarnHomeX - posX, tyYarn = yarnHomeY - posY;
-        if (Math.Sqrt(txYarn * txYarn + tyYarn * tyYarn) > 10) yarnHeading = Math.Atan2(txYarn, tyYarn);
+        if (Math.Sqrt(txYarn * txYarn + tyYarn * tyYarn) > 10)
+        {
+            double yh = Math.Atan2(txYarn, tyYarn);
+            if (yh > 1.1) yh = 1.1; if (yh < -1.1) yh = -1.1;
+            yarnHeading = yh;
+        }
+        RecomputeYarnTargetFromHome(false);
+        double rtdx = yarnTargetX - posX, rtdy = yarnTargetY - posY;
+        yarnSettled = (rtdx * rtdx + rtdy * rtdy) < (22 * s) * (22 * s);
     }
 
     internal void TriggerScrollRoll()
@@ -4544,6 +4608,376 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
         }
     }
 
+    // ================= REAL OS INPUT TEST (SendInput -> real WH_MOUSE_LL -> real Tick) =================
+    [DllImport("user32.dll", EntryPoint = "SendInput", SetLastError = true)]
+    private static extern uint RI_SendInput(uint nInputs, RI_INPUT[] pInputs, int cbSize);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RI_INPUT
+    {
+        public uint type;
+        public uint pad0;
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public uint pad1;
+        public IntPtr dwExtraInfo;
+    }
+
+    private static void RealOsMoveTo(int x, int y)
+    {
+        int vsL = GetSystemMetrics(76), vsT = GetSystemMetrics(77);
+        int vsW = GetSystemMetrics(78), vsH = GetSystemMetrics(79);
+        int nx = (int)Math.Round((x - vsL) * 65535.0 / Math.Max(1, vsW - 1));
+        int ny = (int)Math.Round((y - vsT) * 65535.0 / Math.Max(1, vsH - 1));
+        RI_INPUT inp = new RI_INPUT();
+        inp.type = 0; inp.dx = nx; inp.dy = ny;
+        inp.dwFlags = 0x0001u | 0x8000u | 0x4000u; // MOVE | ABSOLUTE | VIRTUALDESK
+        RI_SendInput(1, new RI_INPUT[] { inp }, Marshal.SizeOf(typeof(RI_INPUT)));
+    }
+
+    private static void RealOsMouseFlag(uint flags)
+    {
+        RI_INPUT inp = new RI_INPUT(); inp.type = 0; inp.dwFlags = flags;
+        RI_SendInput(1, new RI_INPUT[] { inp }, Marshal.SizeOf(typeof(RI_INPUT)));
+    }
+
+    private static void RealOsKey(ushort vk, bool down)
+    {
+        RI_INPUT inp = new RI_INPUT(); inp.type = 1; inp.dx = vk; inp.dy = down ? 0 : 2; // KEYEVENTF_KEYUP=2 (keyboard INPUT dwFlags at offset 12 -> dy field)
+        RI_SendInput(1, new RI_INPUT[] { inp }, Marshal.SizeOf(typeof(RI_INPUT)));
+    }
+
+    private static void RealOsMoveSmooth(int x0, int y0, int x1, int y1, int steps, int sleepMs)
+    {
+        for (int i = 1; i <= steps; i++)
+        {
+            double t = i / (double)steps;
+            RealOsMoveTo((int)Math.Round(x0 + (x1 - x0) * t), (int)Math.Round(y0 + (y1 - y0) * t));
+            Thread.Sleep(sleepMs);
+        }
+    }
+
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int idx);
+
+    internal void StartRealInputTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { RunRealInputDragTest(dir); }); }
+
+    private object UiCall(Func<object> f)
+    {
+        for (int k = 0; k < 60; k++)
+        {
+            try { if (win.IsHandleCreated) return win.Invoke(f); } catch { }
+            Thread.Sleep(100);
+        }
+        throw new Exception("UI handle not ready");
+    }
+
+    // State fields returned (pipe-separated, invariant):
+    // 0 posX, 1 posY, 2 yarnMode, 3 yarnSettled, 4 dragging, 5 dragPending,
+    // 6 drawnHeadX, 7 drawnHeadY, 8 ballX, 9 ballY, 10 yarnHomeX, 11 yarnHomeY,
+    // 12 yarnBallHeld, 13 yarnDragMoved, 14 swallowedLeftHeld, 15 swallowDragLeftUp,
+    // 16 hookDownSeen, 17 hookUpSeen, 18 headHoverActive, 19 pawBallDist, 20 targetDist, 21 curClip
+    private string RealStateRaw()
+    {
+        double hcx, hcy, hrx, hry; GetCurrentVisualHeadBox(out hcx, out hcy, out hrx, out hry);
+        double dhx, dhy; GetDrawnVisualHeadScreenPos(out dhx, out dhy);
+        double bx = yarnHomeX + ballOffX, by = yarnHomeY + ballOffY;
+        double pawsX = posX - Math.Sin(heading) * (42 * s), pawsY = posY + (86 - Math.Cos(heading) * 26) * s;
+        double pd = Math.Sqrt((bx - pawsX) * (bx - pawsX) + (by - pawsY) * (by - pawsY));
+        double td = Math.Sqrt((yarnTargetX - posX) * (yarnTargetX - posX) + (yarnTargetY - posY) * (yarnTargetY - posY));
+        System.Globalization.CultureInfo ic = System.Globalization.CultureInfo.InvariantCulture;
+        return string.Format(ic, "{0:F2}|{1:F2}|{2}|{3}|{4}|{5}|{6:F2}|{7:F2}|{8:F2}|{9:F2}|{10:F2}|{11:F2}|{12}|{13}|{14}|{15}|{16}|{17}|{18}|{19:F2}|{20:F2}|{21}",
+            posX, posY,
+            yarnMode ? 1 : 0, yarnSettled ? 1 : 0, dragging ? 1 : 0, dragPending ? 1 : 0,
+            dhx, dhy, bx, by, yarnHomeX, yarnHomeY,
+            yarnBallHeld ? 1 : 0, yarnDragMoved ? 1 : 0, swallowedLeftHeld ? 1 : 0, swallowDragLeftUp ? 1 : 0,
+            hookDownSeen, hookUpSeen, headHoverActive ? 1 : 0, pd, td, curClip);
+    }
+
+    private double[] UiState()
+    {
+        string raw = (string)UiCall(delegate { return RealStateRaw(); });
+        string[] parts = raw.Split('|');
+        double[] d = new double[21];
+        for (int i = 0; i < 21; i++) d[i] = double.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
+        return d;
+    }
+
+    private string UiClip() { return (string)UiCall(delegate { return curClip; }); }
+
+    private void RunRealInputDragTest(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        List<string> lines = new List<string>();
+        List<bool> results = new List<bool>();
+        Native.POINT origCursor; Native.GetCursorPos(out origCursor);
+        bool allOk = false;
+        Action<string, bool> check = delegate(string name, bool ok)
+        {
+            results.Add(ok);
+            lines.Add(name + "=" + (ok ? "True" : "False"));
+        };
+
+        try
+        {
+            Thread.Sleep(600);
+            UiCall(delegate
+            {
+                soundEnabled = false; randomTrickEnabled = false; trickLeapEnabled = false;
+                sleepEnabled = false; bioEnabled = false; bioForceSleepTimer = 0; bioEffectiveSleep = false;
+                bioHoldInPlace = false; bioMealPlayTimer = 0; origRestClock = 0; loadHoldClock = 0;
+                stayPutActive = false; awayMode = false; resumeHoldClock = 0; loafCooldown = 60;
+                dragEnabled = true; circleEnabled = true; dragReleaseMode = 0; maxSpeedBase = 1100;
+                velX = 0; velY = 0;
+                return null;
+            });
+
+            Rectangle[] screens = (Rectangle[])UiCall(delegate
+            {
+                Screen[] all = Screen.AllScreens;
+                Array.Sort(all, delegate(Screen a, Screen b) { return a.Bounds.Left.CompareTo(b.Bounds.Left); });
+                Rectangle[] r = new Rectangle[all.Length];
+                for (int i = 0; i < all.Length; i++) r[i] = all[i].WorkingArea;
+                return r;
+            });
+            lines.Add("ScreensCount=" + screens.Length);
+            foreach (Rectangle sr in screens) lines.Add("ScreenWA=" + sr.Left + "," + sr.Top + "," + sr.Right + "," + sr.Bottom);
+            Rectangle wa1 = screens[0];
+            Rectangle wa2 = screens.Length > 1 ? screens[1] : screens[0];
+            check("HasTwoMonitors", screens.Length >= 2);
+
+            // Position cat on primary monitor via UI (cursor itself only moves via SendInput)
+            int startCatX = wa1.Left + (int)(wa1.Width * 0.28), startCatY = wa1.Top + (int)(wa1.Height * 0.42);
+            UiCall(delegate
+            {
+                posX = startCatX; posY = startCatY; velX = 0; velY = 0; SetClip("idle"); clipClock = 0;
+                if (dragging || dragPending) CancelDragState();
+                if (yarnMode) ExitYarnMode(false);
+                return null;
+            });
+            Thread.Sleep(250);
+
+            // Step 1: Real Ctrl+Shift+LeftClick on secondary monitor -> place yarn ball there
+            int tx1 = wa2.Left + (int)(wa2.Width * 0.46), ty1 = wa2.Top + (int)(wa2.Height * 0.42);
+            Native.POINT cp0; Native.GetCursorPos(out cp0);
+            RealOsMoveSmooth(cp0.X, cp0.Y, tx1, ty1, 36, 12);
+            Thread.Sleep(60);
+            int hd0 = (int)UiState()[16];
+            RealOsKey(0x11, true); RealOsKey(0x10, true); Thread.Sleep(80);
+            RealOsMouseFlag(0x0002); Thread.Sleep(45); RealOsMouseFlag(0x0004); Thread.Sleep(60);
+            RealOsKey(0x10, false); RealOsKey(0x11, false); Thread.Sleep(40);
+
+            bool enteredYarn = false; DateTime t1 = DateTime.Now; double[] st = null;
+            while ((DateTime.Now - t1).TotalSeconds < 9.0)
+            {
+                st = UiState();
+                if (st[2] > 0.5) enteredYarn = true;
+                if (st[2] > 0.5 && st[3] > 0.5) break;
+                Thread.Sleep(100);
+            }
+            st = UiState();
+            check("S1_CtrlShiftRealClickPlacedOnSecondary", enteredYarn && st[10] >= wa2.Left && st[10] < wa2.Right && Math.Abs(st[10] - tx1) < 45);
+            check("S1_HookReceivedOsClicks", st[16] > hd0);
+            check("S1_CatReachedBallAcrossMonitors", st[3] > 0.5 && st[0] >= wa2.Left - 30 && st[19] < 75 && st[20] < 28);
+            lines.Add(string.Format("S1_Detail cat=({0:F0},{1:F0}) ball=({2:F0},{3:F0}) pawBallDist={4:F1} targetDist={5:F1}",
+                st[0], st[1], st[8], st[9], st[19], st[20]));
+            CaptureScreenCrop((int)((st[0] + st[8]) / 2), (int)((st[1] + st[9]) / 2), 760, 560, Path.Combine(dir, "real_1_secondary_yarn_settled.png"));
+
+            // Step 2: Real left-button press on cat's head on monitor 2, drag across monitor seam onto monitor 1
+            double hx = Math.Round(st[6]), hy = Math.Round(st[7]);
+            Native.POINT cp1; Native.GetCursorPos(out cp1);
+            RealOsMoveSmooth(cp1.X, cp1.Y, (int)hx, (int)hy, 24, 12);
+            Thread.Sleep(120);
+            bool hoverOk = (bool)UiCall(delegate { Native.POINT cp; Native.GetCursorPos(out cp); return HitCatHead((int)cp.X, (int)cp.Y); });
+            st = UiState();
+            check("S2_HoverHeadShowsIconAndHit", hoverOk && st[18] > 0.5);
+            int hdBeforeGrab = (int)st[16];
+
+            RealOsMouseFlag(0x0002); // real left button DOWN (swallowed by hook)
+            Thread.Sleep(40);
+            bool everDragged = false, cancelledWhileHeld = false;
+            double maxLockErr = 0, maxSteadyLockErr = 0, minCatXDuringDrag = 99999, maxCatXDuringDrag = -99999;
+            List<string> errSpikes = new List<string>();
+            DateTime grabStart = DateTime.Now;
+            // Path: lift slightly on monitor 2, then cross monitor boundary x=1920 onto monitor 1
+            int mx = (int)hx, my = (int)hy;
+            int liftMidX = Math.Min(wa2.Right - 80, (int)hx + 90), liftMidY = Math.Max(wa2.Top + 140, (int)hy - 90);
+            int endDragX = wa1.Right - 260, endDragY = Math.Max(wa1.Top + 200, (int)hy - 70);
+            int totalSteps = 170;
+            for (int i = 1; i <= totalSteps; i++)
+            {
+                double u = i / (double)totalSteps;
+                if (u < 0.18)
+                {
+                    double q = u / 0.18;
+                    mx = (int)Math.Round(hx + (liftMidX - hx) * q);
+                    my = (int)Math.Round(hy + (liftMidY - hy) * q);
+                }
+                else
+                {
+                    double q = (u - 0.18) / 0.82;
+                    mx = (int)Math.Round(liftMidX + (endDragX - liftMidX) * q);
+                    my = (int)Math.Round(liftMidY + (endDragY - liftMidY) * q);
+                }
+                RealOsMoveTo(mx, my);
+                if (i % 3 == 0)
+                {
+                    st = UiState();
+                    if (st[4] > 0.5) everDragged = true;
+                    if (everDragged && st[4] < 0.5) cancelledWhileHeld = true;
+                    if (st[4] > 0.5)
+                    {
+                        Native.POINT gcpNow; Native.GetCursorPos(out gcpNow);
+                        double err = Math.Max(Math.Abs(st[6] - gcpNow.X), Math.Abs(st[7] - gcpNow.Y));
+                        if (err > maxLockErr) maxLockErr = err;
+                        double tSinceGrab = (DateTime.Now - grabStart).TotalSeconds;
+                        if (tSinceGrab > 0.35 && err > maxSteadyLockErr) maxSteadyLockErr = err;
+                        if (err > 80 && errSpikes.Count < 8) errSpikes.Add(string.Format("t={0:F2}s cur=({1},{2}) gcp=({3},{4}) head=({5:F0},{6:F0}) err={7:F0} clip={8}", tSinceGrab, mx, my, gcpNow.X, gcpNow.Y, st[6], st[7], err, UiClip()));
+                    }
+                    if (st[0] < minCatXDuringDrag) minCatXDuringDrag = st[0];
+                    if (st[0] > maxCatXDuringDrag) maxCatXDuringDrag = st[0];
+                }
+                Thread.Sleep(13);
+            }
+            Thread.Sleep(320); // keep holding in place to verify hold state persists
+            st = UiState();
+            double finalCatXBeforeUp = st[0];
+            check("S2_RealLeftDownLiftedCat", everDragged && st[16] > hdBeforeGrab);
+            check("S2_DragPersistedNotCancelledByGetAsyncKeyState", !cancelledWhileHeld && st[4] > 0.5 && st[14] > 0.5);
+            check("S2_DraggedAcrossMonitorsToPrimary", finalCatXBeforeUp < wa1.Right - 100 && (maxCatXDuringDrag - minCatXDuringDrag) > 500);
+            foreach (string es in errSpikes) lines.Add("Spike " + es);
+            lines.Add(string.Format("S2_MaxSteadyLockErr={0:F2} (after initial 0.35s lift)", maxSteadyLockErr));
+            check("S2_HeadPinnedUnderCursor", maxSteadyLockErr < 75 && maxLockErr < 560);
+            lines.Add(string.Format("S2_Detail maxLockErr={0:F2} finalCat=({1:F0},{2:F0}) cursorAtUp=({3},{4}) clip={5}",
+                maxLockErr, st[0], st[1], mx, my, UiClip()));
+            CaptureScreenCrop(mx, my, 700, 520, Path.Combine(dir, "real_2_cross_screen_head_lifted.png"));
+
+            RealOsMouseFlag(0x0004); // real left button UP
+            DateTime upT = DateTime.Now;
+            bool droppedClean = false;
+            while ((DateTime.Now - upT).TotalSeconds < 2.0)
+            {
+                Thread.Sleep(60); st = UiState();
+                if (st[4] < 0.5 && st[5] < 0.5 && st[15] < 0.5 && st[14] < 0.5) { droppedClean = true; break; }
+            }
+            st = UiState();
+            check("S2_ReleaseEndsDragCleanly", droppedClean);
+            check("S2_DropStaysNearReleasePoint", Math.Abs(st[0] - finalCatXBeforeUp) < 90);
+            lines.Add(string.Format("S2_DropDetail catAfterUp=({0:F0},{1:F0}) clip={2}", st[0], st[1], UiClip()));
+
+            // Step 3: Place yarn ball on primary, drag ball itself across to secondary, verify hold >0.5s & cat chase
+            Thread.Sleep(400);
+            int place2X = wa1.Right - 330, place2Y = wa1.Top + (int)(wa1.Height * 0.44);
+            Native.POINT cp2; Native.GetCursorPos(out cp2);
+            RealOsMoveSmooth(cp2.X, cp2.Y, place2X, place2Y, 24, 10);
+            RealOsKey(0x11, true); RealOsKey(0x10, true); Thread.Sleep(70);
+            RealOsMouseFlag(0x0002); Thread.Sleep(40); RealOsMouseFlag(0x0004); Thread.Sleep(60);
+            RealOsKey(0x10, false); RealOsKey(0x11, false); Thread.Sleep(40);
+            DateTime t3 = DateTime.Now;
+            while ((DateTime.Now - t3).TotalSeconds < 9.0)
+            {
+                st = UiState();
+                if (st[2] > 0.5 && st[3] > 0.5) break;
+                Thread.Sleep(100);
+            }
+            st = UiState();
+            check("S3_PreBallPlacedPrimaryAndSettled", st[2] > 0.5 && st[3] > 0.5);
+            double catBeforeBallDragX = st[0];
+            int bx = (int)Math.Round(st[8]), by = (int)Math.Round(st[9]);
+            Native.POINT cp3; Native.GetCursorPos(out cp3);
+            RealOsMoveSmooth(cp3.X, cp3.Y, bx, by, 18, 10);
+            Thread.Sleep(60);
+
+            RealOsMouseFlag(0x0002); // grab yarn ball itself
+            bool heldAt05 = true; DateTime hold0 = DateTime.Now;
+            while ((DateTime.Now - hold0).TotalMilliseconds < 560)
+            {
+                Thread.Sleep(40); st = UiState();
+                if (st[12] < 0.5) heldAt05 = false;
+            }
+            check("S3_BallStillHeldAfter05sHold", heldAt05);
+
+            int endBx = wa2.Left + 440, endBy = Math.Max(wa2.Top + 220, Math.Min(wa2.Bottom - 220, by));
+            bool heldAllDrag = true, catLeftHomeWhileDrag = false, catChasedDuringDrag = false;
+            for (int i = 1; i <= 130; i++)
+            {
+                double u = i / 130.0;
+                RealOsMoveTo((int)Math.Round(bx + (endBx - bx) * u), (int)Math.Round(by + (endBy - by) * u));
+                if (i % 4 == 0)
+                {
+                    st = UiState();
+                    if (st[12] < 0.5) heldAllDrag = false;
+                    if (st[3] < 0.5 && st[0] > catBeforeBallDragX + 60) catChasedDuringDrag = true;
+                }
+                Thread.Sleep(14);
+            }
+            st = UiState();
+            if (Math.Abs(st[0] - catBeforeBallDragX) > 80) catLeftHomeWhileDrag = true;
+            CaptureScreenCrop((int)((st[0] + st[8]) / 2), (int)((st[1] + st[9]) / 2), 980, 580, Path.Combine(dir, "real_3a_ball_drag_across.png"));
+            RealOsMouseFlag(0x0004); // release ball on monitor 2
+
+            DateTime t3b = DateTime.Now;
+            bool settledAfterDrop = false;
+            while ((DateTime.Now - t3b).TotalSeconds < 10.0)
+            {
+                Thread.Sleep(120); st = UiState();
+                if (st[2] > 0.5 && st[3] > 0.5) { settledAfterDrop = true; break; }
+            }
+            st = UiState();
+            check("S3_BallHeldEntireCrossScreenDrag", heldAllDrag);
+            check("S3_CatFollowedDraggedBall", catLeftHomeWhileDrag || catChasedDuringDrag);
+            check("S3_BallLandedOnSecondaryAndCatArrived", st[2] > 0.5 && settledAfterDrop && st[10] >= wa2.Left && st[0] >= wa2.Left - 30 && st[19] < 75);
+            lines.Add(string.Format("S3_Detail cat=({0:F0},{1:F0}) ballHome=({2:F0},{3:F0}) pawBallDist={4:F1} targetDist={5:F1} catChasedDuringDrag={6}",
+                st[0], st[1], st[10], st[11], st[19], st[20], catChasedDuringDrag));
+            CaptureScreenCrop((int)((st[0] + st[8]) / 2), (int)((st[1] + st[9]) / 2), 760, 560, Path.Combine(dir, "real_3_ball_chase_secondary_settled.png"));
+
+            // Step 4: Clean click on yarn ball itself still exits yarn mode (original recall behavior preserved)
+            bx = (int)Math.Round(st[8]); by = (int)Math.Round(st[9]);
+            Native.POINT cp4; Native.GetCursorPos(out cp4);
+            RealOsMoveSmooth(cp4.X, cp4.Y, bx, by, 14, 10);
+            Thread.Sleep(60);
+            RealOsMouseFlag(0x0002); Thread.Sleep(30); RealOsMouseFlag(0x0004);
+            DateTime t4 = DateTime.Now; bool exitedYarn = false;
+            while ((DateTime.Now - t4).TotalSeconds < 2.5)
+            {
+                Thread.Sleep(80); st = UiState();
+                if (st[2] < 0.5) { exitedYarn = true; break; }
+            }
+            check("S4_CleanClickBallRecallsCat", exitedYarn);
+
+            allOk = true;
+            foreach (bool r in results) if (!r) allOk = false;
+        }
+        catch (Exception ex)
+        {
+            lines.Add("EXCEPTION=" + ex.ToString());
+            allOk = false;
+        }
+        finally
+        {
+            try { RealOsMouseFlag(0x0004); RealOsKey(0x10, false); RealOsKey(0x11, false); } catch { }
+            try
+            {
+                UiCall(delegate
+                {
+                    try { if (dragging || dragPending) CancelDragState(); } catch { }
+                    try { if (yarnMode) ExitYarnMode(false); } catch { }
+                    try { RestoreCursorModeNow(); } catch { }
+                    try { if (cursors != null && cursors.DotApplied) cursors.RestoreOriginal(); } catch { }
+                    return null;
+                });
+            }
+            catch { }
+            try { Native.SetCursorPos(origCursor.X, origCursor.Y); } catch { }
+            lines.Add("ALL_OK=" + (allOk ? "True" : "False"));
+            File.WriteAllLines(Path.Combine(dir, "real_input_summary.txt"), lines.ToArray(), System.Text.Encoding.UTF8);
+            Thread.Sleep(350);
+            Environment.Exit(allOk ? 0 : 3);
+        }
+    }
+
     private void CaptureScreenCrop(int cx, int cy, int w, int h, string path)
     {
         try
@@ -5495,7 +5929,7 @@ internal static class Program
         Native.EnableBestDpiAwareness();
         int selfTest = 0;
         bool dbg = false, yarnTest = false;
-        string settingsShotDir = null, dragTestDirArg = null, actionsTestDirArg = null, bioTestDirArg = null, portalTestDirArg = null, panelTestDirArg = null, origTestDirArg = null;
+        string settingsShotDir = null, dragTestDirArg = null, actionsTestDirArg = null, bioTestDirArg = null, portalTestDirArg = null, panelTestDirArg = null, origTestDirArg = null, realInputTestDirArg = null;
         foreach (string a in args)
         {
             if (a == "--portal-test") { portalTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorPortalTest"); dbg = true; selfTest = 40; }
@@ -5514,6 +5948,8 @@ internal static class Program
             if (a.StartsWith("--bio-dir=")) bioTestDirArg = a.Substring(10);
             if (a == "--drag-test") { dragTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorDragTest"); dbg = true; selfTest = 110; }
             if (a.StartsWith("--drag-dir=")) dragTestDirArg = a.Substring(11);
+            if (a == "--real-input-test") realInputTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorRealInputTest");
+            if (a.StartsWith("--real-input-dir=")) realInputTestDirArg = a.Substring("--real-input-dir=".Length);
             if (a == "--orig-test") { origTestDirArg = Path.Combine(Path.GetTempPath(), "CatCursorOrigTest"); dbg = true; selfTest = 80; }
             if (a.StartsWith("--orig-dir=")) origTestDirArg = a.Substring(11);
             if (a == "--debug") { dbg = true; if (selfTest <= 0) selfTest = 15; }
@@ -5526,6 +5962,7 @@ internal static class Program
         }
         PetAppContext ctx = new PetAppContext(selfTest, dbg, yarnTest, settingsShotDir);
         if (dragTestDirArg != null) ctx.StartDragTestExternal(dragTestDirArg);
+        if (realInputTestDirArg != null) ctx.StartRealInputTestExternal(realInputTestDirArg);
         if (origTestDirArg != null) ctx.StartOrigTestExternal(origTestDirArg);
         if (actionsTestDirArg != null) ctx.StartActionsTestExternal(actionsTestDirArg);
         if (bioTestDirArg != null) ctx.StartBioTestExternal(bioTestDirArg);
