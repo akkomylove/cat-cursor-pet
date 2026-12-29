@@ -113,6 +113,7 @@ internal class ToggleSwitch : Control
     }
     protected override void OnMouseClick(MouseEventArgs e)
     {
+        if (!Enabled) return;
         if (e.Button == MouseButtons.Left) Checked = !Checked;
         base.OnMouseClick(e);
     }
@@ -126,8 +127,10 @@ internal class ToggleSwitch : Control
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         Color parentBg = Parent != null ? Parent.BackColor : Color.White;
         using (SolidBrush bg = new SolidBrush(parentBg)) e.Graphics.FillRectangle(bg, ClientRectangle);
+        Color trkC = on ? UiStyle.Accent : Color.FromArgb(212, 216, 224);
+        if (!Enabled) trkC = on ? Color.FromArgb(236, 206, 148) : Color.FromArgb(228, 231, 237);
         using (GraphicsPath gp = UiStyle.RoundPath(new Rectangle(0, 0, 40, 22), 11))
-        using (SolidBrush track = new SolidBrush(on ? UiStyle.Accent : Color.FromArgb(212, 216, 224))) e.Graphics.FillPath(track, gp);
+        using (SolidBrush track = new SolidBrush(trkC)) e.Graphics.FillPath(track, gp);
         using (SolidBrush sh = new SolidBrush(Color.FromArgb(34, 0, 0, 0)))
             e.Graphics.FillEllipse(sh, on ? 20 : 3, 4, 16, 16);
         using (SolidBrush thumb = new SolidBrush(Color.White))
@@ -313,10 +316,12 @@ internal class RoundButton : Button
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         e.Graphics.Clear(Parent != null ? Parent.BackColor : UiStyle.WindowBg);
         Color bg = active ? UiStyle.Accent : (primary ? UiStyle.DarkBtn : (hover ? UiStyle.TonalHover : backCustom));
+        Color fgC = primary ? Color.White : UiStyle.Ink;
+        if (!Enabled) { bg = Color.FromArgb(237, 238, 242); fgC = Color.FromArgb(172, 176, 186); }
         using (Brush br = new SolidBrush(bg))
         using (GraphicsPath gp = UiStyle.RoundPath(new Rectangle(0, 0, Width, Height), Radius))
             e.Graphics.FillPath(br, gp);
-        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, primary ? Color.White : UiStyle.Ink,
+        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, fgC,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 }
@@ -394,13 +399,13 @@ internal class NiceSlider : Control
         if (thumbX > 14)
         {
             Rectangle fill = new Rectangle(11, yMid - 2, thumbX - 11, 5);
-            using (Brush fb = new SolidBrush(UiStyle.Accent))
+            using (Brush fb = new SolidBrush(Enabled ? UiStyle.Accent : Color.FromArgb(192, 196, 206)))
                 e.Graphics.FillPath(fb, UiStyle.RoundPath(fill, 3));
         }
         using (SolidBrush sh = new SolidBrush(Color.FromArgb(32, 0, 0, 0)))
             e.Graphics.FillEllipse(sh, thumbX - 8, yMid - 7, 18, 18);
         using (SolidBrush wb = new SolidBrush(Color.White))
-        using (Pen wp = new Pen(UiStyle.Accent, 2.2f))
+        using (Pen wp = new Pen(Enabled ? UiStyle.Accent : Color.FromArgb(192, 196, 206), 2.2f))
         {
             e.Graphics.FillEllipse(wb, thumbX - 9, yMid - 9, 18, 18);
             e.Graphics.DrawEllipse(wp, thumbX - 9, yMid - 9, 18, 18);
@@ -475,11 +480,11 @@ internal class ModernDropdown : Control
         Color parentBg = Parent != null ? Parent.BackColor : Color.White;
         using (SolidBrush bg = new SolidBrush(parentBg)) e.Graphics.FillRectangle(bg, ClientRectangle);
         using (GraphicsPath gp = UiStyle.RoundPath(new Rectangle(0, 0, Width, Height), 9))
-        using (SolidBrush bb = new SolidBrush(hover ? UiStyle.TonalHover : UiStyle.TonalBg)) e.Graphics.FillPath(bb, gp);
+        using (SolidBrush bb = new SolidBrush(!Enabled ? Color.FromArgb(240, 241, 244) : (hover ? UiStyle.TonalHover : UiStyle.TonalBg))) e.Graphics.FillPath(bb, gp);
         string txt = (sel >= 0 && sel < Items.Count) ? Items[sel] : "";
-        TextRenderer.DrawText(e.Graphics, txt, UiStyle.FBody, new Rectangle(12, 0, Width - 40, Height), UiStyle.Ink,
+        TextRenderer.DrawText(e.Graphics, txt, UiStyle.FBody, new Rectangle(12, 0, Width - 40, Height), Enabled ? UiStyle.Ink : Color.FromArgb(172, 176, 186),
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        using (Pen p = new Pen(UiStyle.Muted, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        using (Pen p = new Pen(Enabled ? UiStyle.Muted : Color.FromArgb(196, 199, 208), 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
         {
             int cx = Width - 20, cy = Height / 2 - 1;
             e.Graphics.DrawLines(p, new Point[] { new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2) });
@@ -643,6 +648,10 @@ internal class SettingsForm : Form
     private ModernDropdown cbDragRelease;
     private string[] actKeyOrder = new string[0];
     private ModernDropdown cbBioPreset;
+    private readonly List<Control> petSubControls = new List<Control>();
+    private readonly List<Label> petSubLabels = new List<Label>();
+    private readonly Dictionary<Label, Color> petSubLabelOrigColors = new Dictionary<Label, Color>();
+    private Label lblPetMasterHint;
     private PetStatBar barHunger, barEnergy, barMood, barXp;
     private RoundButton btnPetStyleApple, btnPetStyleClassic;
     private Label lblBioStatus;
@@ -763,6 +772,7 @@ internal class SettingsForm : Form
         else if (key == "circleEnabled") app.circleEnabled = val;
         else if (key == "dragEnabled") app.dragEnabled = val;
         else if (key == "dragHintCursor") app.dragHintCursor = val;
+        else if (key == "petSystemEnabled") app.SetPetSystemEnabled(val);
         else if (key == "bioEnabled") app.bioEnabled = val;
         else if (key == "bioSimTime") app.bioSimTime = val;
         else if (key == "petHudEnabled") app.petHudEnabled = val;
@@ -770,6 +780,7 @@ internal class SettingsForm : Form
         else if (key == "portalSound") app.SetPortalSoundEnabledState(val);
         AfterAnyChange();
         if (key == "dotEnabled" || key == "catVisible") RefreshControlsLight();
+        if (key == "petSystemEnabled") { ApplyPetSystemVisuals(); RefreshPetStatsOnly(); if (stage != null) stage.Invalidate(); }
     }
 
     private string FormatVal(double v, string unit)
@@ -1566,7 +1577,17 @@ internal class SettingsForm : Form
 
     private void BuildBioPetPage(PageModel pm)
     {
-        CardModel c1 = NewCard("生物钟作息", 5);
+        CardModel c0 = NewCard("宠物功能", 5);
+        AddToggleTo(c0, "petSystemEnabled", "启用宠物功能", "开启：四维养成、生物钟作息与桌面状态小牌；关闭：变回纯小猫光标（等级与数值原样保留）", true);
+        lblPetMasterHint = MakeLabel(c0.Card, "", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 26, ContentAlignment.MiddleLeft);
+        c0.Rows.Add(delegate(int x, int y, int w)
+        {
+            lblPetMasterHint.SetBounds(x, y, w, S(26));
+            return S(26);
+        });
+        AddFull(pm, c0);
+
+        CardModel c1 = NewCard("作息与风格", 5);
         btnPetStyleApple = MakeBtn("苹果高级风", true, UiStyle.Accent, true, delegate { SetPetUiStyle(1); }, "毛玻璃质感、柔和状态牌（宠物 HUD 风格切换）");
         btnPetStyleClassic = MakeBtn("经典游戏风", false, UiStyle.TonalBg, false, delegate { SetPetUiStyle(0); }, "复古像素游戏机质感状态牌");
         AddLabelButtonsRowTo(c1, "界面风格", btnPetStyleApple, btnPetStyleClassic);
@@ -1669,6 +1690,51 @@ internal class SettingsForm : Form
             return S(26);
         });
         AddFull(pm, c3);
+
+        petSubControls.Clear(); petSubLabels.Clear(); petSubLabelOrigColors.Clear();
+        CollectPetSubControls(c1.Card); CollectPetSubControls(c2.Card); CollectPetSubControls(c3.Card);
+        ApplyPetSystemVisuals();
+    }
+
+    private void CollectPetSubControls(Control root)
+    {
+        foreach (Control ch in root.Controls)
+        {
+            if (ch is Label && ch.Text == "指南 ›") continue;
+            if (ch is ToggleSwitch || ch is NiceSlider || ch is RoundButton || ch is ModernDropdown)
+                petSubControls.Add(ch);
+            else if (ch is Label)
+            {
+                Label lb = (Label)ch;
+                petSubLabels.Add(lb);
+                if (!petSubLabelOrigColors.ContainsKey(lb)) petSubLabelOrigColors[lb] = lb.ForeColor;
+            }
+            if (ch.Controls != null && ch.Controls.Count > 0) CollectPetSubControls(ch);
+        }
+    }
+
+    private void ApplyPetSystemVisuals()
+    {
+        bool on = app.petSystemEnabled;
+        foreach (Control c in petSubControls) if (c != null && !c.IsDisposed) c.Enabled = on;
+        foreach (Label l in petSubLabels)
+        {
+            if (l == null || l.IsDisposed) continue;
+            Color target = on ? (petSubLabelOrigColors.ContainsKey(l) ? petSubLabelOrigColors[l] : UiStyle.Ink) : Color.FromArgb(176, 180, 190);
+            if (l.ForeColor != target) l.ForeColor = target;
+        }
+        if (lblPetMasterHint != null && !lblPetMasterHint.IsDisposed)
+            lblPetMasterHint.Text = on ? "开启中：含养成、作息与状态牌" : "已关闭：纯光标模式（进度保留）";
+        if (bDesktopActBtn != null && !bDesktopActBtn.IsDisposed)
+            bDesktopActBtn.Enabled = !(mode == 4 && !app.petSystemEnabled);
+    }
+
+    internal bool TestPetMasterConsistent()
+    {
+        if (!checks.ContainsKey("petSystemEnabled")) return false;
+        if (checks["petSystemEnabled"].Checked != app.petSystemEnabled) return false;
+        foreach (Control c in petSubControls) if (c != null && !c.IsDisposed && c.Enabled != app.petSystemEnabled) return false;
+        return true;
     }
 
     private PetStatBar MakeStatBar(Color c, string caption)
@@ -1718,6 +1784,7 @@ internal class SettingsForm : Form
 
     internal void RefreshPetStatsOnly()
     {
+        ApplyPetSystemVisuals();
         if (barHunger == null || IsDisposed || barHunger.IsDisposed) return;
         int lvl = app.GetPetLevel();
         int xpInLv = (int)(app.petXp % 60.0);
@@ -1725,15 +1792,15 @@ internal class SettingsForm : Form
         barEnergy.Value = (int)Math.Round(app.petEnergy); barEnergy.Suffix = app.petEnergy.ToString("0") + "%"; barEnergy.Invalidate();
         barMood.Value = (int)Math.Round(app.petMood); barMood.Suffix = app.petMood.ToString("0") + "%"; barMood.Invalidate();
         barXp.Value = (int)Math.Round(xpInLv / 60.0 * 100.0); barXp.Suffix = "Lv." + lvl + " (" + xpInLv + "/60)"; barXp.Invalidate();
-        if (lblBioStatus != null) lblBioStatus.Text = "当前时段：" + app.GetBioPhaseLabelText();
+        if (lblBioStatus != null) lblBioStatus.Text = app.petSystemEnabled ? ("当前时段：" + app.GetBioPhaseLabelText()) : "当前：已关闭 · 纯光标模式";
         if (psHunger != null && !psHunger.IsDisposed)
         {
             psHunger.Value = (int)Math.Round(app.petHunger); psHunger.Suffix = app.petHunger.ToString("0") + "%"; psHunger.Invalidate();
             psEnergy.Value = (int)Math.Round(app.petEnergy); psEnergy.Suffix = app.petEnergy.ToString("0") + "%"; psEnergy.Invalidate();
             psMood.Value = (int)Math.Round(app.petMood); psMood.Suffix = app.petMood.ToString("0") + "%"; psMood.Invalidate();
             psXp.Value = (int)Math.Round(xpInLv / 60.0 * 100.0); psXp.Suffix = "Lv." + lvl + " " + xpInLv + "/60"; psXp.Invalidate();
-            lblPetHead.Text = "电子宠物 · Lv." + lvl;
-            lblPetNext.Text = "当前：" + app.GetBioPhaseLabelText() + " · 下一：" + app.GetBioNextEventText();
+            lblPetHead.Text = app.petSystemEnabled ? ("电子宠物 · Lv." + lvl) : "纯光标预览";
+            lblPetNext.Text = app.petSystemEnabled ? ("当前：" + app.GetBioPhaseLabelText() + " · 下一：" + app.GetBioNextEventText()) : "养成暂停 · 数值保留";
         }
     }
 
@@ -2421,7 +2488,8 @@ internal class SettingsForm : Form
 
         lblModeHint.Text = mode == 0 ? "左盘转向 · 滑块逐帧"
             : (mode == 1 ? "移入舞台逗它"
-            : (mode == 3 ? "按住头拖一拖" : (mode == 4 ? "切换时段看作息" : "拍球节奏实时看")));
+            : (mode == 3 ? "按住头拖一拖" : (mode == 4 ? (app.petSystemEnabled ? "切换时段看作息" : "纯光标预览") : "拍球节奏实时看")));
+        ApplyPetSystemVisuals();
     }
 
     private Bitmap[] LoadPreviewFrames(string clip, int dir8)
@@ -2899,6 +2967,32 @@ internal class SettingsForm : Form
 
     private void RenderStageBio(Graphics g, Rectangle r)
     {
+        if (!app.petSystemEnabled)
+        {
+            using (SolidBrush bgB = new SolidBrush(Color.FromArgb(242, 243, 247))) g.FillRectangle(bgB, r);
+            Bitmap[] arr0 = LoadPreviewFrames("idle", 2);
+            ClipDef def0 = Clips.All["idle"];
+            double lt0 = actClock * def0.Speed;
+            double np0 = (lt0 % def0.Duration) / Math.Max(0.01, def0.Duration);
+            int idx0 = (int)(np0 * def0.Count);
+            if (idx0 < 0) idx0 = 0; if (idx0 >= def0.Count) idx0 = def0.Count - 1;
+            Bitmap bmp0 = (arr0 != null && idx0 >= 0 && idx0 < arr0.Length) ? arr0[idx0] : null;
+            float zoomP = 0.76f, gx = r.Width * 0.5f, gy = r.Height - 46f;
+            using (SolidBrush sh0 = new SolidBrush(Color.FromArgb(24, 0, 0, 0)))
+                g.FillEllipse(sh0, gx - 30f * zoomP, gy - 3f, 60f * zoomP, 10f);
+            if (bmp0 != null) g.DrawImage(bmp0, new RectangleF(gx - 150f * zoomP, gy - 240f * zoomP, 300f * zoomP, 300f * zoomP));
+            string tipTxt = "纯光标模式 · 跟手与互动照常";
+            using (Font tf = new Font("Segoe UI", 9f, FontStyle.Regular))
+            {
+                SizeF ts = ActionFx.MeasureStringClean(g, tipTxt, tf);
+                float pw = ts.Width + 28f, phh = 27f, px0 = (r.Width - (ts.Width + 28f)) / 2f, py0 = 12f;
+                using (GraphicsPath pgp = UiStyle.RoundPath(new Rectangle((int)Math.Round(px0), (int)Math.Round(py0), (int)Math.Round(pw), (int)Math.Round(phh)), 13))
+                using (SolidBrush pillB = new SolidBrush(Color.FromArgb(228, 230, 235)))
+                    g.FillPath(pillB, pgp);
+                ActionFx.DrawStringClean(g, tipTxt, tf, Color.FromArgb(52, 56, 66), new RectangleF(px0, py0, pw, phh), true, true);
+            }
+            return;
+        }
         double effMin = app.GetEffectiveMinutesOfDay();
         string lbl, mk, mn, nx;
         string ph = BioPet.EvaluatePhase(effMin, app.bioWakeHour, app.bioSleepHour, out lbl, out mk, out mn, out nx);
@@ -3037,6 +3131,7 @@ internal class SettingsForm : Form
             checks["circleEnabled"].Checked = app.circleEnabled;
             checks["dragEnabled"].Checked = app.dragEnabled;
             checks["dragHintCursor"].Checked = app.dragHintCursor;
+            if (checks.ContainsKey("petSystemEnabled")) checks["petSystemEnabled"].Checked = app.petSystemEnabled;
             checks["bioEnabled"].Checked = app.bioEnabled;
             checks["bioSimTime"].Checked = app.bioSimTime;
             checks["petHudEnabled"].Checked = app.petHudEnabled;
