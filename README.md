@@ -1,5 +1,7 @@
 # Cat Cursor Pet · Windows 桌面小猫光标
 
+> **当前正式版：v1.1.0** · [GitHub Release 下载页](https://github.com/akkomylove/cat-cursor-pet/releases/tag/v1.1.0) · [更新日志 CHANGELOG](CHANGELOG.md)
+
 > 一只跟在你鼠标旁边跑、会拍爪、会玩毛线球、打字时躲到一边自娱自乐的桌面小猫。
 > 集成**原版官网 11 个动作与原版音效**、**毛线球目录 + 无边框实时画幕控制面板**、**只在驻地玩耍触发的抓头拖拽**、传送门换肤与双猫「老吴」打架彩蛋、10 套萌宠新动作，以及按系统时间作息的电子宠物养成。
 
@@ -173,12 +175,17 @@
 | `feat/tray-left-open-panel` | 托盘左键单击直接打开设置面板，右键保留快捷调节 |
 | `feat/pet-system-toggle` | 宠物功能总开关（一键切换纯光标模式，养成进度冻结保留） |
 | `feat/orig-moves-panel-drag` | 补齐原版 11 动作与音效、毛线球目录面板改版、黑猫图标、驻地抓头拖拽收敛与拖球独立浮窗 |
+| `release/1.1.0`（正式标签 `v1.1.0`） | 1.1.0 正式版发版：统一版本号元数据（DisplayVersion 与 exe 文件版本 `1.1.0.0`）、更新日志与发布文档；标签打在 `develop` 合并提交上 |
 
 ## 📥 下载与安装（普通用户）
 
-- 直接运行 `CatCursor_Setup.exe`（单文件自解压安装器）；若通过微信/QQ 传输，可发送 `CatCursor_Setup.zip` 解压后运行。
+- **v1.1.0 正式版下载**（[Release 页面与 SHA-256 校验值](https://github.com/akkomylove/cat-cursor-pet/releases/tag/v1.1.0)）：
+  - 直接安装版（单文件自解压安装器）：[CatCursor_Setup.exe](https://github.com/akkomylove/cat-cursor-pet/releases/download/v1.1.0/CatCursor_Setup.exe)
+  - 微信 / QQ 分享压缩包（解压后运行内部 exe）：[CatCursor_Setup.zip](https://github.com/akkomylove/cat-cursor-pet/releases/download/v1.1.0/CatCursor_Setup.zip)
+- 直接运行 `CatCursor_Setup.exe`；若通过微信/QQ 传输，可发送 `CatCursor_Setup.zip` 解压后运行。
 - 安装到当前用户目录（`%LOCALAPPDATA%\CatCursorPet`），**无需管理员权限**，自动创建开始菜单快捷方式与卸载注册表入口（Publisher: AKKO）。
 - 卸载器会自动还原系统默认鼠标箭头、清理注册表与快捷方式并删除安装文件。
+- 首次运行若遇 Windows SmartScreen「未知发布者」提示（开源个人项目未购买代码签名证书），点击「更多信息」→「仍要运行」即可；可用 Release 页给出的 SHA-256 核对文件完整性。
 - 更多使用细节见 [desktop/使用说明.txt](desktop/使用说明.txt)，也可直接在设置面板右上角打开「使用指南」。
 
 ### 快捷键与交互速查
@@ -206,9 +213,11 @@
 
 构建脚本会自动完成：
 1. 编译 `desktop/Uninstall.exe`（卸载与光标恢复程序，带黑猫 `cat.ico`）。
-2. 编译 `desktop/CatCursorPet.exe`（**11 个 C# 源文件**，带黑猫 `cat.ico`）。
+2. 编译 `desktop/CatCursorPet.exe`（**11 个主程序 C# 源文件 + 根目录 `VersionInfo.cs` 版本信息文件**，带黑猫 `cat.ico`）。
 3. 将主程序、卸载器、`使用说明.txt`、两个 cmd、`restore-cursor.ps1`、`desktop/frames/` 动作帧与 `desktop/sounds/` 音效打包为 `installer_src/payload.zip`（不含个人 `settings.txt` 与光标备份）。
 4. 编译单文件自解压安装器 `CatCursor_Setup.exe`（带黑猫 `cat.ico`）。如需压缩包用于 IM 传输，可再执行 `Compress-Archive CatCursor_Setup.exe CatCursor_Setup.zip -Force`。
+
+三个可执行文件（主程序、卸载器、安装器）统一编译链接根目录 `VersionInfo.cs`，Windows 文件属性中的文件版本均为 `1.1.0.0`、产品版本均为 `1.1.0`。
 
 ### 自测参数（均隔离使用临时配置文件并恢复原 `settings.txt`，不污染个人配置）
 | 参数 | 验证内容 | 汇总日志标记 |
@@ -254,13 +263,15 @@ cat-cursor-pet/
 ├── docs/
 │   ├── ACTION_DESIGN_STANDARD.md
 │   └── screenshots/
+├── VersionInfo.cs                 # 三端统一程序集与文件版本信息（1.1.0.0）
 ├── build.ps1                      # 一键源码构建脚本
+├── CHANGELOG.md                   # 版本更新日志
 ├── LICENSE                        # MIT（仅适用于原创代码部分）
 └── NOTICE                         # 第三方灵感来源与角色/音效素材版权说明
 ```
 
 ## 📄 许可与版权说明
 
-- 本仓库中由本项目编写的 **C# 源码**（`desktop/src/`、`installer_src/`、`build.ps1`）采用 [MIT License](LICENSE) 开放，欢迎学习、参考与修改。
+- 本仓库中由本项目编写的 **C# 源码**（`desktop/src/`、`installer_src/`、`VersionInfo.cs`、`build.ps1`）采用 [MIT License](LICENSE) 开放，欢迎学习、参考与修改。
 - **角色造型、骨骼动作机制、`desktop/frames/` 衍生贴图与原版猫叫/拍爪音效采样不适用 MIT 许可**，其权利归原作者 **Bitan Paul** 所有（详见 [NOTICE](NOTICE)）。禁止将原版角色资源用于商业售卖。
 - 如果原作者希望调整展示方式或下架衍生资源，请通过仓库 Issues 联系，我们会第一时间配合处理。

@@ -18,7 +18,7 @@ Add-Type -AssemblyName System.Drawing
 Write-Host "1/4 编译 Uninstall.exe ..."
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 `
     "/win32icon:$instSrcDir\cat.ico" /r:System.dll /r:System.Windows.Forms.dll `
-    "/out:$desktop\Uninstall.exe" (Join-Path $instSrcDir "Uninstall.cs")
+    "/out:$desktop\Uninstall.exe" (Join-Path $instSrcDir "Uninstall.cs") (Join-Path $root "VersionInfo.cs")
 if ($LASTEXITCODE -ne 0) { throw "Uninstall.exe 编译失败" }
 
 Write-Host "2/4 编译 CatCursorPet.exe ..."
@@ -29,7 +29,8 @@ Write-Host "2/4 编译 CatCursorPet.exe ..."
     (Join-Path $srcDir "PetMain.cs") (Join-Path $srcDir "SettingsForm.cs") `
     (Join-Path $srcDir "ActionFx.cs") (Join-Path $srcDir "BioPet.cs") (Join-Path $srcDir "PortalFx.cs") `
     (Join-Path $srcDir "GuideForm.cs") `
-    (Join-Path $srcDir "HeadAnchors.cs") (Join-Path $srcDir "PetAudio.cs") (Join-Path $srcDir "PlaygroundControls.cs")
+    (Join-Path $srcDir "HeadAnchors.cs") (Join-Path $srcDir "PetAudio.cs") (Join-Path $srcDir "PlaygroundControls.cs") `
+    (Join-Path $root "VersionInfo.cs")
 if ($LASTEXITCODE -ne 0) { throw "CatCursorPet.exe 编译失败" }
 
 Write-Host "3/4 打包安装资源 payload.zip ..."
@@ -51,7 +52,7 @@ $res2 = "/resource:$instSrcDir\preview.png,preview.png"
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 `
     "/win32icon:$instSrcDir\cat.ico" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
-    $res1 $res2 "/out:$root\CatCursor_Setup.exe" (Join-Path $instSrcDir "Installer.cs")
+    $res1 $res2 "/out:$root\CatCursor_Setup.exe" (Join-Path $instSrcDir "Installer.cs") (Join-Path $root "VersionInfo.cs")
 if ($LASTEXITCODE -ne 0) { throw "安装器编译失败" }
 
 Write-Host "构建完成：$root\CatCursor_Setup.exe" -ForegroundColor Green

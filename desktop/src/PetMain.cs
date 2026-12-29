@@ -721,7 +721,7 @@ internal class PetAppContext : ApplicationContext
 
         tray = new NotifyIcon();
         tray.Icon = MakeTrayIcon();
-        tray.Text = "Cat Cursor 桌面小猫（左键打开设置 · 右键快捷菜单）";
+        tray.Text = "Cat Cursor v1.1.0 桌面小猫（左键设置 · 右键菜单）";
         tray.ContextMenuStrip = menu;
         tray.MouseUp += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenSettingsPanel(); };
         tray.Visible = true;
