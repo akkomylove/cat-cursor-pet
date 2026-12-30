@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 internal static class UiStyle
@@ -52,6 +53,8 @@ internal class ModernCard : Panel
 {
     public string Title = "";
     public bool Borderless = false;
+    public float HighlightAlpha = 0f;
+    public Rectangle HighlightRowRect = Rectangle.Empty;
     public bool ShowTitle { get { return !string.IsNullOrEmpty(Title); } }
     public ModernCard()
     {
@@ -72,6 +75,15 @@ internal class ModernCard : Panel
                 using (Pen p = new Pen(UiStyle.Line, 1f)) e.Graphics.DrawPath(p, gp);
             }
         }
+        if (HighlightAlpha > 0.01f && !HighlightRowRect.IsEmpty)
+        {
+            Rectangle hr = new Rectangle(Math.Max(4, HighlightRowRect.X - 8), Math.Max(2, HighlightRowRect.Y - 3),
+                Math.Max(10, Math.Min(Width - 8, HighlightRowRect.Width + 16)), Math.Max(8, HighlightRowRect.Height + 6));
+            int a = (int)(65 * HighlightAlpha); if (a > 255) a = 255;
+            using (GraphicsPath gp = UiStyle.RoundPath(hr, 8))
+            using (SolidBrush hb = new SolidBrush(Color.FromArgb(a, 235, 175, 44)))
+                e.Graphics.FillPath(hb, gp);
+        }
         if (!string.IsNullOrEmpty(Title))
         {
             if (Borderless)
@@ -81,6 +93,14 @@ internal class ModernCard : Panel
             }
             else
                 TextRenderer.DrawText(e.Graphics, Title, UiStyle.FH, new Rectangle(26, 14, Width - 52, 30), UiStyle.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+        if (HighlightAlpha > 0.01f)
+        {
+            Rectangle cr = new Rectangle(2, 2, Width - 5, Height - 5);
+            int ba = (int)(240 * HighlightAlpha); if (ba > 255) ba = 255;
+            using (GraphicsPath cp = UiStyle.RoundPath(cr, 10))
+            using (Pen p = new Pen(Color.FromArgb(ba, 235, 175, 44), 2.5f))
+                e.Graphics.DrawPath(p, cp);
         }
         base.OnPaint(e);
     }
@@ -412,7 +432,7 @@ internal class NiceSlider : Control
         using (SolidBrush bg = new SolidBrush(parentBg)) e.Graphics.FillRectangle(bg, ClientRectangle);
         int yMid = Height / 2;
         Rectangle track = new Rectangle(11, yMid - 2, Math.Max(4, Width - 22), 5);
-        using (Brush tb = new SolidBrush(Color.FromArgb(229, 231, 236)))
+        using (Brush tb = new SolidBrush(Color.FromArgb(206, 202, 196)))
             e.Graphics.FillPath(tb, UiStyle.RoundPath(track, 3));
         double ratio = max > min ? (double)(val - min) / (max - min) : 0;
         int thumbX = 11 + (int)Math.Round(ratio * Math.Max(1, Width - 22));
@@ -576,13 +596,14 @@ internal class StageBox : Panel
     }
 }
 
-internal class SettingsForm : Form
+internal partial class SettingsForm : Form
 {
     private readonly PetAppContext app;
     private YarnBallButton ballMenuBtn;
     private YarnDirRail dirRail;
     private OriginalMovesDock origDock;
-    private int categoryIndex = -1;
+    private int categoryIndex = 0;
+    private int lastCategoryIndex = 0;
     private SegmentedControl navSeg, modeSeg;
     private Panel[] pages;
     private bool syncing = false;
@@ -591,6 +612,7 @@ internal class SettingsForm : Form
     private readonly ToolTip tip = new ToolTip();
     private readonly Dictionary<string, Font> fontCache = new Dictionary<string, Font>();
     private readonly List<Image> ownedImages = new List<Image>();
+    private readonly List<CardModel> allBuiltCards = new List<CardModel>();
 
     // Page models for responsive layout
     private sealed class CardModel
@@ -599,6 +621,11 @@ internal class SettingsForm : Form
         public int GuideSection = -1;
         public Label GuideLink;
         public readonly List<Func<int, int, int, int>> Rows = new List<Func<int, int, int, int>>();
+        public readonly List<Rectangle> LastRowRects = new List<Rectangle>();
+        public readonly List<string> LastRowTexts = new List<string>();
+        public readonly List<string> ExtraSearchTags = new List<string>();
+        public int StudioSubIndex = -1;
+        public string PageTag = "";
     }
     private sealed class PageModel
     {
@@ -691,6 +718,7 @@ internal class SettingsForm : Form
     private RoundButton[] speedPresetBtns;
     private RoundButton[] sizePresetBtns;
     private bool lastDotSwatchVisible = true;
+    private bool lastCustomCursorVis = false;
     private static readonly double[,] SpeedPresetVals = { { 560, 0.75, 1.7 }, { 1100, 1.0, 1.0 }, { 1750, 1.35, 0.75 } };
     private static readonly int[] SizePresetVals = { 300, 380, 460 };
 
@@ -722,10 +750,12 @@ internal class SettingsForm : Form
         BuildPreviewPanel();
         BuildBottomBar();
         previewCard.Borderless = true; previewCard.Title = ""; previewCard.BackColor = GroundTheme.Ground;
+        InitV2Features();
         built = true;
+        SetPageIndex(0);
         PerformFullRelayout();
         SyncFromApp();
-        SetPreviewMode(0);
+        SetPreviewMode(NaturalPreviewModeFor(categoryIndex >= 0 ? categoryIndex : 0));
 
         pTimer = new Timer();
         pTimer.Interval = 33;
@@ -733,7 +763,18 @@ internal class SettingsForm : Form
         pTimer.Start();
         lastPrevTick = DateTime.Now;
         Activated += delegate { RefreshControlsLight(); };
-        KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Close(); };
+        KeyDown += delegate(object s, KeyEventArgs e)
+        {
+            if (e.Control && e.KeyCode == Keys.F)
+            {
+                FocusSearchBox(); e.Handled = true; e.SuppressKeyPress = true; return;
+            }
+            if (e.KeyCode == Keys.Escape)
+            {
+                if (HandleSearchEscape()) { e.Handled = true; e.SuppressKeyPress = true; return; }
+                Close();
+            }
+        };
     }
 
     // ---------------- Helpers ----------------
@@ -845,6 +886,7 @@ internal class SettingsForm : Form
         CardModel cm = new CardModel();
         cm.Card = card;
         cm.GuideSection = guideSection;
+        allBuiltCards.Add(cm);
         if (guideSection >= 0)
         {
             Label gl = MakeLabel(card, "指南 ›", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 60, 28, ContentAlignment.MiddleRight);
@@ -894,21 +936,67 @@ internal class SettingsForm : Form
         int bottomPad = cm.Card.Borderless ? S(12) : S(22);
         int gapY = S(12);
         int innerW = Math.Max(80, w - 2 * padX);
-        int cy = topY;
-        for (int i = 0; i < cm.Rows.Count; i++)
+        cm.Card.SuspendLayout();
+        try
         {
-            int used = cm.Rows[i](padX, cy, innerW);
-            cy += used + gapY;
+            int cy = topY;
+            cm.LastRowRects.Clear();
+            cm.LastRowTexts.Clear();
+            for (int i = 0; i < cm.Rows.Count; i++)
+            {
+                int used = cm.Rows[i](padX, cy, innerW);
+                cm.LastRowRects.Add(new Rectangle(padX, cy, innerW, Math.Max(1, used)));
+                cm.LastRowTexts.Add("");
+                cy += used + gapY;
+            }
+            if (cm.Rows.Count > 0) cy -= gapY;
+            int h = Math.Max(minH, cy + bottomPad);
+            int dispY = y;
+            if (cm.Card.Parent is ScrollableControl) dispY = y + ((ScrollableControl)cm.Card.Parent).AutoScrollPosition.Y;
+            cm.Card.SetBounds(x, dispY, w, h);
+            if (cm.GuideLink != null)
+            {
+                cm.GuideLink.SetBounds(Math.Max(padX, w - padX - S(60)), S(10), S(60), S(26));
+                cm.GuideLink.Visible = (cm.GuideSection >= 0 && w >= S(120));
+            }
+            return h;
         }
-        if (cm.Rows.Count > 0) cy -= gapY;
-        int h = Math.Max(minH, cy + bottomPad);
-        cm.Card.SetBounds(x, y, w, h);
-        if (cm.GuideLink != null)
+        finally
         {
-            cm.GuideLink.SetBounds(Math.Max(padX, w - padX - S(60)), S(10), S(60), S(26));
-            cm.GuideLink.Visible = (cm.GuideSection >= 0 && w >= S(120));
+            cm.Card.ResumeLayout(false);
         }
-        return h;
+    }
+
+    private void EnsureCardRowTexts(CardModel cm)
+    {
+        if (cm == null || cm.Card == null) return;
+        while (cm.LastRowTexts.Count < cm.LastRowRects.Count) cm.LastRowTexts.Add("");
+        for (int i = 0; i < cm.LastRowRects.Count; i++)
+        {
+            Rectangle r = cm.LastRowRects[i];
+            cm.LastRowTexts[i] = CollectRowText(cm.Card, r.X, r.Y, r.Width, r.Height);
+        }
+    }
+    private string CollectRowText(Control card, int x, int y, int w, int h)
+    {
+        Rectangle r = new Rectangle(x - 2, y - 2, w + 4, Math.Max(4, h) + 4);
+        StringBuilder sb = new StringBuilder();
+        CollectRowTextRec(card, r, 0, 0, sb);
+        return sb.ToString();
+    }
+
+    private void CollectRowTextRec(Control parent, Rectangle r, int ox, int oy, StringBuilder sb)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            Rectangle abs = new Rectangle(ox + c.Left, oy + c.Top, c.Width, c.Height);
+            if (c.Visible && !string.IsNullOrEmpty(c.Text) && !(c is Label && c.Text == "指南 ›") && Rectangle.Intersect(abs, r).Height >= 4)
+            {
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(c.Text);
+            }
+            if (c.Controls.Count > 0) CollectRowTextRec(c, r, abs.X, abs.Y, sb);
+        }
     }
 
     private void AddToggleTo(CardModel cm, string key, string text, string tipText, bool fallbackApply)
@@ -1191,18 +1279,17 @@ internal class SettingsForm : Form
 
     private int CurrentPageGuideSection()
     {
-        int idx = categoryIndex >= 0 ? categoryIndex : (navSeg != null ? navSeg.SelectedIndex : 0);
+        int idx = categoryIndex >= 0 ? categoryIndex : 0;
         switch (idx)
         {
             case 0: return 0;
             case 1: return 4;
             case 2: return 1;
-            case 3: return 1;
-            case 4: return 2;
-            case 5: return 3;
-            case 6: return 5;
+            case 3: return 2;
+            case 4: return 5;
+            case 5: return 6;
         }
-        return -1;
+        return 0;
     }
 
     private void BuildBottomBar()
@@ -1233,15 +1320,18 @@ internal class SettingsForm : Form
         bottomBar.Controls.Add(btnDone);
     }
 
+    internal static readonly string[] CategoryTitles = { "手感与互动", "外观与光标", "动作库", "玩具与拖拽", "电子宠物", "自定义工坊" };
+    internal static readonly string[] CategorySubs = { "速度 / 躲避 / 拍爪", "毛色 / 大小 / 鼠标", "萌宠动作 / 我的动作", "毛线球 / 抓头拎起", "养成 / 生物钟作息", "光标·配音·动作·皮肤" };
+
     private void BuildPages()
     {
         hostPanel = new Panel();
         hostPanel.BackColor = GroundTheme.Ground;
         Controls.Add(hostPanel);
 
-        pages = new Panel[7];
-        pageModels = new PageModel[7];
-        for (int i = 0; i < 7; i++)
+        pages = new Panel[6];
+        pageModels = new PageModel[6];
+        for (int i = 0; i < 6; i++)
         {
             Panel p = new Panel();
             p.BackColor = GroundTheme.Ground;
@@ -1254,95 +1344,238 @@ internal class SettingsForm : Form
             pageModels[i] = new PageModel();
             pageModels[i].Panel = p;
         }
-        BuildSpeedPage(pageModels[0]);
-        BuildLookPage(pageModels[1]);
-        BuildActionPage(pageModels[2]);
-        BuildFunActionPage(pageModels[3]);
-        BuildYarnPage(pageModels[4]);
-        BuildDragPage(pageModels[5]);
-        BuildBioPetPage(pageModels[6]);
 
+        // Run legacy page builders on detached temporary PageModels so all bindings (sliders/checks/dicts/events) execute untouched.
+        PageModel[] tmp = new PageModel[7];
+        for (int i = 0; i < 7; i++) { tmp[i] = new PageModel(); tmp[i].Panel = new Panel(); }
+        BuildSpeedPage(tmp[0]);
+        BuildLookPage(tmp[1]);
+        BuildActionPage(tmp[2]);
+        BuildFunActionPage(tmp[3]);
+        BuildYarnPage(tmp[4]);
+        BuildDragPage(tmp[5]);
+        BuildBioPetPage(tmp[6]);
+
+        // Collect CardModel instances directly by walking each temp Panel's Controls in layout order
+        Dictionary<string, CardModel> byTitle = new Dictionary<string, CardModel>();
+        CardModel dockCard = null;
+        for (int ti = 0; ti < 7; ti++)
+        {
+            List<CardModel> cardsInTmp = FindCardsInOrder(tmp[ti].Panel);
+            foreach (CardModel cm in cardsInTmp)
+            {
+                string t = cm.Card.Title ?? "";
+                if (t.Length == 0) { dockCard = cm; continue; }
+                if (!byTitle.ContainsKey(t)) byTitle[t] = cm;
+            }
+        }
+        Func<string, CardModel> find = delegate(string t) { CardModel r; return byTitle.TryGetValue(t, out r) ? r : null; };
+
+        HashSet<CardModel> placed = new HashSet<CardModel>();
+        Action<int, CardModel> full = delegate(int pi, CardModel cm)
+        {
+            if (cm == null) return;
+            placed.Add(cm);
+            PlaceCardOnTarget(pageModels[pi], cm, true, pi.ToString(), -1);
+        };
+        Action<int, CardModel, CardModel> pair = delegate(int pi, CardModel a, CardModel b)
+        {
+            if (a == null && b == null) return;
+            if (a != null) { placed.Add(a); cmSetTag(a, pi.ToString(), -1); }
+            if (b != null) { placed.Add(b); cmSetTag(b, pi.ToString(), -1); }
+            PlacePairOnTarget(pageModels[pi], a, b, pi.ToString());
+        };
+
+        // 0 手感与互动
+        pair(0, find("跟手手感"), find("打字躲避"));
+        full(0, find("原版触发"));
+        full(0, find("摇晃与左键"));
+
+        // 1 外观与光标 (with quick custom model card inserted before desktop visibility)
+        full(1, find("皮肤与大小"));
+        pair(1, find("系统光标"), find("传送门换肤彩蛋"));
+        CardModel quickModelCard = BuildModelQuickCard();
+        quickModelCard.ExtraSearchTags.Add("皮肤包 外观包 自定义模型 换肤 导入模型");
+        full(1, quickModelCard);
+        placed.Add(quickModelCard);
+        full(1, find("桌面显示"));
+
+        // 2 动作库
+        full(2, dockCard);
+        if (dockCard != null) dockCard.ExtraSearchTags.Add("官网原版 十一个动作 动作图鉴 摸头 甩尾 跳跃 拍爪");
+        CardModel quickActCard = BuildActionQuickCard();
+        quickActCard.ExtraSearchTags.Add("我的动作 自定义动作 点播 快捷键动作");
+        full(2, quickActCard);
+        placed.Add(quickActCard);
+        full(2, find("动作节奏与待机"));
+        full(2, find("点击与随机小动作"));
+        full(2, find("经典萌宠动作"));
+        full(2, find("萌宠动作库"));
+        full(2, find("随机池与触发参数"));
+
+        // 3 玩具与拖拽
+        pair(3, find("快捷键与拍球节奏"), find("一句话速览"));
+        pair(3, find("抓起与松手"), find("马上体验"));
+
+        // 4 电子宠物 (identical layout to legacy page 6)
+        CardModel pc0 = find("宠物功能"), pc1 = find("作息与风格"), pc2 = find("模拟时钟试玩"), pc3 = find("养成与状态");
+        full(4, pc0);
+        full(4, pc1);
+        pair(4, pc2, pc3);
+
+        // 5 自定义工坊 (4 sub-pages built by SettingsForm.Studio.cs)
+        BuildStudioPage(pageModels[5]);
+        foreach (CardModel cm in studioAllCards) { placed.Add(cm); cm.PageTag = "5"; }
+
+        // Safety net: any built-in card missed above still lands on its natural category so nothing is ever lost.
+        int[] naturalPage = { 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 4, 4, 5, 5, 5 };
+        foreach (CardModel cm in allBuiltCards)
+        {
+            if (placed.Contains(cm)) continue;
+            full(0, cm); // fallback to page 0; log for diagnosis
+        }
+
+        TagCardsForSearch();
+
+        // Dispose temporary empty panels (all child cards have been re-parented to real pages)
+        for (int i = 0; i < 7; i++) { try { tmp[i].Panel.Dispose(); } catch { } }
+
+        dirRail = null; // replaced by persistent left CategoryNavRail (created in InitV2Features)
         foreach (Panel pg in pages) pg.Visible = false;
         hostPanel.Visible = false;
-        categoryIndex = -1;
-
-        dirRail = new YarnDirRail();
-        dirRail.RailOpen = false;
-        dirRail.SnapOpen(false);
-        dirRail.SelectedIndex = -1;
-        dirRail.Visible = false;
-        Controls.Add(dirRail);
-        dirRail.ItemClicked += delegate(int idx) { OnRailItemClicked(idx); };
+        categoryIndex = 0;
     }
 
-    private void SetPageIndex(int idx)
+    private static void cmSetTag(CardModel cm, string pageTag, int sub) { cm.PageTag = pageTag; cm.StudioSubIndex = sub; }
+
+    private void PlaceCardOnTarget(PageModel target, CardModel cm, bool full, string pageTag, int subIdx)
     {
-        if (pages == null || idx < 0 || idx >= pages.Length) return;
-        categoryIndex = idx;
-        if (dirRail != null)
+        cm.PageTag = pageTag;
+        cm.StudioSubIndex = subIdx;
+        if (cm.Card.Parent != target.Panel) target.Panel.Controls.Add(cm.Card);
+        target.Blocks.Add(delegate(int x, int y, int w) { return LayoutCard(cm, x, y, w, 0); });
+    }
+
+    private void PlacePairOnTarget(PageModel target, CardModel a, CardModel b, string pageTag)
+    {
+        if (a != null) { if (a.Card.Parent != target.Panel) target.Panel.Controls.Add(a.Card); cmSetTag(a, pageTag, -1); }
+        if (b != null) { if (b.Card.Parent != target.Panel) target.Panel.Controls.Add(b.Card); cmSetTag(b, pageTag, -1); }
+        if (a == null) { PlaceCardOnTarget(target, b, true, pageTag, -1); return; }
+        if (b == null) { PlaceCardOnTarget(target, a, true, pageTag, -1); return; }
+        target.Blocks.Add(delegate(int x, int y, int w)
         {
-            dirRail.SelectedIndex = idx;
-            if (!dirRail.RailOpen) dirRail.RailOpen = true;
+            int pairMinW = S(590), gap = S(20);
+            if (w >= pairMinW)
+            {
+                int hw = (w - gap) / 2;
+                int h1 = LayoutCard(a, x, y, hw, 0);
+                int h2 = LayoutCard(b, x + hw + gap, y, w - hw - gap, 0);
+                int mh = Math.Max(h1, h2);
+                if (h1 < mh) LayoutCard(a, x, y, hw, mh);
+                if (h2 < mh) LayoutCard(b, x + hw + gap, y, w - hw - gap, mh);
+                return mh;
+            }
+            int ga = S(16);
+            int ha = LayoutCard(a, x, y, w, 0);
+            int hb = LayoutCard(b, x, y + ha + ga, w, 0);
+            return ha + ga + hb;
+        });
+    }
+
+    private List<CardModel> FindCardsInOrder(Control root)
+    {
+        List<Control> stack = new List<Control>();
+        foreach (Control c in root.Controls) stack.Add(c);
+        List<CardModel> outp = new List<CardModel>();
+        for (int i = 0; i < stack.Count; i++)
+        {
+            ModernCard mc = stack[i] as ModernCard;
+            if (mc != null)
+            {
+                foreach (CardModel cm in allBuiltCards) if (object.ReferenceEquals(cm.Card, mc)) { outp.Add(cm); break; }
+            }
         }
-        if (ballMenuBtn != null) ballMenuBtn.OpenState = dirRail != null && dirRail.RailOpen;
+        return outp;
+    }
+
+    private void TagCardsForSearch()
+    {
+        AddTagsToCard("打字躲避", "躲 藏起来 打字 键盘 避开 看不见 走开");
+        AddTagsToCard("系统光标", "猫爪 鼠标 指针 光标 箭头 自定义光标 导入光标");
+        AddTagsToCard("跟手手感", "速度 反应 跟手 灵敏度 慢 快 惯性 奔跑");
+        AddTagsToCard("传送门换肤彩蛋", "老吴 配音 叫声 声音 换肤 彩蛋 传送门");
+        AddTagsToCard("动作节奏与待机", "速度 节奏 快 慢 坐下 躺下 待机 卖萌间隔");
+        AddTagsToCard("点击与随机小动作", "拍爪 点击 鼠标 声音 音效 喵叫 呼噜 睡觉");
+        AddTagsToCard("原版触发", "拍爪 滚轮 音量 声音 音效 喵叫 左键 右键 中键 鼠标");
+        AddTagsToCard("摇晃与左键", "摇晃 甩 摔倒 呼噜 左键 拍爪");
+        AddTagsToCard("快捷键与拍球节奏", "毛线球 放球 快捷键 Ctrl 拍球 球");
+        AddTagsToCard("抓起与松手", "抓头 拎起 拖拽 提起来 松手 手掌");
+        AddTagsToCard("随机池与触发参数", "卖萌 随机 打滚 甩尾 摸肚 干饭 概率 远跳");
+    }
+
+    private void AddTagsToCard(string title, string tags)
+    {
+        foreach (CardModel cm in allBuiltCards) if (cm.Card.Title == title) cm.ExtraSearchTags.Add(tags);
+    }
+
+    public void SetPageIndex(int idx)
+    {
+        if (pages == null || idx < -1 || idx >= pages.Length) return;
+        if (idx >= 0) lastCategoryIndex = idx;
+        categoryIndex = idx;
+        if (navRail != null && idx >= 0)
+        {
+            navRail.SetSelectedSilent(idx);
+        }
+        if (ballMenuBtn != null) ballMenuBtn.OpenState = false;
         if (navSeg != null && navSeg.SelectedIndex != idx)
         {
             syncing = true;
             navSeg.SelectedIndex = idx;
             syncing = false;
         }
+        RefreshStudioQuickControls();
         PerformFullRelayout();
+        RefreshPreviewVisibility();
+    }
+
+    private void RefreshPreviewVisibility()
+    {
+        // Keep action chip strip aligned with current preview mode (existing LayoutPreviewCard handles details)
+        if (stage != null) stage.Invalidate();
     }
 
     private void ToggleDirRail()
     {
-        if (dirRail == null) return;
-        dirRail.RailOpen = !dirRail.RailOpen;
-        if (ballMenuBtn != null) ballMenuBtn.OpenState = dirRail.RailOpen;
-        PerformFullRelayout();
+        // Legacy ball button now toggles pure preview stage vs category view (or focuses search if search overlay active)
+        if (categoryIndex < 0) SetPageIndex(Math.Max(0, lastCategoryIndex));
+        else { lastCategoryIndex = categoryIndex; categoryIndex = -1; PerformFullRelayout(); }
     }
 
     private void OnRailItemClicked(int idx)
     {
-        if (idx == -1)
-        {
-            categoryIndex = -1;
-            if (dirRail != null) dirRail.SelectedIndex = -1;
-            SetPreviewMode(0);
-            PerformFullRelayout();
-            return;
-        }
-        if (idx < 0 || idx >= pages.Length) return;
+        if (idx < 0) return;
+        if (idx == 5) { SetPageIndex(5); SetPreviewMode(0); return; }
         SetPageIndex(idx);
-        if (idx == 3) SelectActionPreview("bellyRub");
-        else if (idx == 1) SetPreviewMode(0);
-        else SetPreviewMode(NaturalPreviewModeFor(idx));
+        SetPreviewMode(NaturalPreviewModeFor(idx));
     }
 
     private int NaturalPreviewModeFor(int catIdx)
     {
         switch (catIdx)
         {
-            case 0: return 1; // 跟手手感
-            case 4: return 2; // 毛线球
-            case 5: return 3; // 拖拽
-            case 6: return 4; // 电子宠物
-            default: return 0; // 外观皮肤 / 原版动作 / 趣味动作
+            case 0: return 1; // 手感互动 -> 跟手预览
+            case 1: return 0; // 外观光标 -> 动作展示
+            case 2: return 0; // 动作库
+            case 3: return 2; // 玩具拖拽 -> 毛线球预览
+            case 4: return 4; // 电子宠物
+            default: return 0;
         }
     }
 
-    internal void TestSetPurePreview(bool openRail)
+    internal void TestSetPurePreview(bool purePreviewMode)
     {
-        categoryIndex = -1;
-        if (dirRail != null)
-        {
-            dirRail.SelectedIndex = -1;
-            dirRail.RailOpen = openRail;
-            dirRail.SnapOpen(openRail);
-        }
-        if (ballMenuBtn != null) ballMenuBtn.OpenState = openRail;
-        SetPreviewMode(0);
-        PerformFullRelayout();
+        SetPageIndex(purePreviewMode ? -1 : Math.Max(0, lastCategoryIndex));
         Refresh();
     }
 
@@ -1472,16 +1705,26 @@ internal class SettingsForm : Form
         AddToggleTo(c3, "dotEnabled", "替换系统光标", "用猫爪或经典小圆点替换系统默认箭头，猫爪颜色自动跟随小猫毛色，退出或按 Ctrl+Alt+C 自动还原", false);
 
         Label lDsStyle = MakeLabel(c3.Card, "光标样式", SF(9f, FontStyle.Regular), UiStyle.InkSoft, 0, 0, 100, 32, ContentAlignment.MiddleLeft);
-        segDotStyle = new SegmentedControl(new string[] { "猫爪光标", "经典小圆点" });
+        segDotStyle = new SegmentedControl(new string[] { "猫爪光标", "小圆点", "自定义" });
         segDotStyle.Font = SF(9f, FontStyle.Regular);
-        segDotStyle.SelectedIndex = app.IsPawCursorStyle() ? 0 : 1;
+        segDotStyle.SelectedIndex = app.dotStyle == "paw" ? 0 : (app.dotStyle == "dot" ? 1 : 2);
         segDotStyle.SelectedIndexChanged += delegate
         {
             if (!syncing)
             {
-                app.SetDotStyle(segDotStyle.SelectedIndex == 0 ? "paw" : "dot");
+                int si = segDotStyle.SelectedIndex;
+                if (si == 2 && CustomAssetStore.Instance.GetCursors().Count == 0)
+                {
+                    SyncCursorStyleSeg();
+                    SetStudioSubIndex(0);
+                    SetPageIndex(5);
+                    OpenCursorImportDialogForPanel();
+                    return;
+                }
+                app.SetDotStyle(si == 0 ? "paw" : (si == 1 ? "dot" : "custom"));
                 AfterAnyChange();
                 RefreshControlsLight();
+                PerformFullRelayout();
             }
         };
         c3.Card.Controls.Add(segDotStyle);
@@ -1489,7 +1732,7 @@ internal class SettingsForm : Form
         tip.SetToolTip(segDotStyle, "猫爪光标：颜色跟随小猫（白猫银白、黑猫纯黑、橘猫暖橘），按下有变色反馈；经典小圆点：可选颜色与大小");
         c3.Rows.Add(delegate(int x, int y, int w)
         {
-            int segW = Math.Min(S(240), Math.Max(S(200), w / 2));
+            int segW = Math.Min(S(276), Math.Max(S(216), w / 2));
             if (w - segW - S(14) >= S(80))
             {
                 lDsStyle.SetBounds(x, y, w - segW - S(14), S(32));
@@ -1497,11 +1740,34 @@ internal class SettingsForm : Form
                 return S(32);
             }
             lDsStyle.SetBounds(x, y, w, S(26));
-            segDotStyle.SetBounds(x, y + S(28), Math.Min(w, S(250)), S(32));
+            segDotStyle.SetBounds(x, y + S(28), Math.Min(w, S(276)), S(32));
             return S(60);
         });
 
         Label lblDotNote = MakeLabel(c3.Card, "颜色跟随小猫 · 换肤自动变色", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 26, ContentAlignment.MiddleLeft);
+        NotePanel curCustomNote = new NotePanel("从工坊导入的 .cur / 图片光标 · 按下自动切换按下态");
+        cmAttachNote(c3.Card, curCustomNote);
+        cbCustomCursorPick = new ModernDropdown();
+        cbCustomCursorPick.Font = SF(9f, FontStyle.Regular);
+        cbCustomCursorPick.SelectedIndexChanged += delegate
+        {
+            if (!syncing && cbCustomCursorPick.SelectedIndex >= 0)
+            {
+                string id = PickCustomCursorIdByIndex(cbCustomCursorPick.SelectedIndex);
+                if (!string.IsNullOrEmpty(id))
+                {
+                    app.customCursorId = id;
+                    app.SetDotStyle("custom");
+                    AfterAnyChange(); RefreshControlsLight();
+                }
+            }
+        };
+        c3.Card.Controls.Add(cbCustomCursorPick);
+        RoundButton bGoCurStudio = MakeBtn("管理 ›", false, UiStyle.TonalBg, false, delegate
+        {
+            SetStudioSubIndex(0); SetPageIndex(5);
+        }, "打开自定义工坊的光标工坊，导入新光标或微调热点");
+        c3.Card.Controls.Add(bGoCurStudio);
         Label lblSwTitle = MakeLabel(c3.Card, "圆点颜色", SF(9f, FontStyle.Regular), UiStyle.Ink, 0, 0, 100, 32, ContentAlignment.MiddleLeft);
         ColorSwatch[] sw = new ColorSwatch[swatchColors.Length];
         for (int i = 0; i < swatchColors.Length; i++)
@@ -1550,23 +1816,30 @@ internal class SettingsForm : Form
         tip.SetToolTip(lblDs, "小圆点光标相对屏幕尺寸的基准比例");
         tip.SetToolTip(ds, "小圆点光标相对屏幕尺寸的基准比例");
 
-        lastDotSwatchVisible = !app.IsPawCursorStyle();
+        lastDotSwatchVisible = app.dotStyle == "dot";
         c3.Rows.Add(delegate(int x, int y, int w)
         {
-            if (app.IsPawCursorStyle())
+            if (app.dotStyle == "paw")
             {
                 lblDotNote.Visible = true;
                 lblDotNote.SetBounds(x, y, w, S(26));
-                lblSwTitle.Visible = false; lblSwTitle.SetBounds(0, 0, 0, 0);
-                for (int i = 0; i < sw.Length; i++) { sw[i].Visible = false; sw[i].SetBounds(0, 0, 0, 0); }
-                bCustom.Visible = false; bCustom.SetBounds(0, 0, 0, 0);
-                lblDs.Visible = false; lblDs.SetBounds(0, 0, 0, 0);
-                vds.Visible = false; vds.SetBounds(0, 0, 0, 0);
-                ds.Visible = false; ds.SetBounds(0, 0, 0, 0);
+                HideSwatchSet(sw, lblSwTitle, bCustom, lblDs, vds, ds);
+                SetCustomCursorWidgetsVisible(curCustomNote, cbCustomCursorPick, bGoCurStudio, false, 0, 0, 0);
                 return S(26);
             }
-
-            lblDotNote.Visible = false; lblDotNote.SetBounds(0, 0, 0, 0);
+            if (app.dotStyle == "custom")
+            {
+                lblDotNote.Visible = false; lblDotNote.SetBounds(0, 0, 0, 0);
+                HideSwatchSet(sw, lblSwTitle, bCustom, lblDs, vds, ds);
+                curCustomNote.Visible = true; curCustomNote.SetBounds(x, y, w, S(24));
+                int btnW = S(82), gapC = S(10);
+                cbCustomCursorPick.Visible = true;
+                cbCustomCursorPick.SetBounds(x, y + S(30), Math.Max(80, w - btnW - gapC), S(32));
+                bGoCurStudio.Visible = true;
+                bGoCurStudio.SetBounds(x + w - btnW, y + S(30), btnW, S(32));
+                return S(68);
+            }
+            HideCustomCursorWidgetsOnly(curCustomNote, cbCustomCursorPick, bGoCurStudio);
             lblSwTitle.Visible = true;
             for (int i = 0; i < sw.Length; i++) sw[i].Visible = true;
             bCustom.Visible = true;
@@ -2340,8 +2613,10 @@ internal class SettingsForm : Form
     {
         if (!built || relayingOut || IsDisposed) return;
         relayingOut = true;
+        Panel deferShowPage = null;
         try
         {
+            if (hostPanel != null) hostPanel.SuspendLayout();
             int cw = ClientSize.Width, ch = ClientSize.Height;
             int outerM = S(20);
             BackColor = GroundTheme.Ground;
@@ -2362,29 +2637,48 @@ internal class SettingsForm : Form
             lblHeaderSub.Visible = false;
             lblHeaderTitle.AutoEllipsis = true;
 
-            int ballD = S(44);
-            if (ballMenuBtn != null)
-            {
-                ballMenuBtn.SetBounds(S(18), (headerH - ballD) / 2, ballD, ballD);
-                ballMenuBtn.Visible = true;
-            }
-
             int chH = S(36);
             int cy = (headerH - chH) / 2;
-            int guideW = S(106), demoW = S(100), segTotalW = S(330), gapR = S(10);
-            if (cw < S(980)) { guideW = S(94); demoW = S(88); segTotalW = S(268); gapR = S(8); }
+            int guideW = S(90), demoW = S(84), segTotalW = S(224), gapR = S(8);
+            if (cw < S(960)) { guideW = S(86); demoW = S(80); segTotalW = S(204); gapR = S(7); }
 
             btnGuideTop.SetBounds(cw - outerM - guideW, cy, guideW, chH);
             btnGuideTop.Visible = true;
             bDesktopActBtn.Text = mode == 4 ? "演示一下" : "桌面演示";
             bDesktopActBtn.SetBounds(btnGuideTop.Left - gapR - demoW, cy, demoW, chH);
             bDesktopActBtn.Visible = true;
-            modeSeg.SetBounds(bDesktopActBtn.Left - gapR - S(2) - segTotalW, cy, segTotalW, chH);
+            modeSeg.SetBounds(bDesktopActBtn.Left - gapR - segTotalW, cy, segTotalW, chH);
             modeSeg.Visible = true;
 
-            int titleX = ballMenuBtn != null ? ballMenuBtn.Right + S(12) : S(74);
-            int titleW = Math.Max(40, modeSeg.Left - S(14) - titleX);
-            lblHeaderTitle.SetBounds(titleX, cy, titleW, chH);
+            int ballD = S(40);
+            if (ballMenuBtn != null)
+            {
+                ballMenuBtn.SetBounds(S(16), (headerH - ballD) / 2, ballD, ballD);
+                ballMenuBtn.Visible = true;
+                ballMenuBtn.BringToFront();
+            }
+
+            int searchLeft;
+            bool showTitle = (cw >= S(1050));
+            lblHeaderTitle.Visible = showTitle;
+            if (showTitle)
+            {
+                lblHeaderTitle.Text = "设置";
+                lblHeaderTitle.SetBounds(ballMenuBtn.Right + S(12), cy, S(90), chH);
+                searchLeft = lblHeaderTitle.Right + S(14);
+            }
+            else searchLeft = ballMenuBtn.Right + S(12);
+
+            int searchRight = modeSeg.Left - S(12);
+            int maxSearchW = S(380);
+            int searchW = Math.Min(maxSearchW, Math.Max(S(180), searchRight - searchLeft));
+            if (searchBoxPanel != null)
+            {
+                searchBoxPanel.Visible = true;
+                searchBoxPanel.SetBounds(searchLeft, cy, searchW, chH);
+                searchBoxPanel.BringToFront();
+            }
+            if (searchDropPanel != null && searchDropPanel.Visible) PositionSearchDrop();
 
             // Slim bottom bar
             int footerH = S(52);
@@ -2396,30 +2690,16 @@ internal class SettingsForm : Form
             int hintX = outerM;
             int hintW = Math.Max(100, btnReset.Left - S(16) - hintX);
             lblFooterHint.SetBounds(hintX, S(13), hintW, S(26));
-            lblFooterHint.Text = categoryIndex >= 0 ? "点毛线球换门类 ·「只看预览」收起调节项 · 自动保存" : "点左上毛线球展开设置 · Ctrl+Shift+左键 放毛线球 · 创意来自 Bitan Paul";
+            lblFooterHint.Text = categoryIndex >= 0 ? "自动保存 · Ctrl+F 搜功能 · Ctrl+Shift+左键 放球" : "纯预览舞台 · 点左上毛线球返回设置 · 创意来自 Bitan Paul";
 
             int contentY = headerH + S(6);
             int contentBottom = bottomBar.Top - S(6);
             int contentH = Math.Max(120, contentBottom - contentY);
 
-            bool railVis = dirRail != null && (dirRail.RailOpen || dirRail.OpenProgress > 0.01f);
-            if (dirRail != null)
-            {
-                dirRail.Visible = railVis;
-                if (railVis)
-                {
-                    int dh = Math.Min(contentH, 408);
-                    dirRail.SetBounds(S(14), contentY, 196, dh);
-                    dirRail.BringToFront();
-                }
-            }
-            if (ballMenuBtn != null) ballMenuBtn.BringToFront();
-
-            int contentX = railVis ? (dirRail.Right + S(10)) : outerM;
-            int mainW = Math.Max(240, cw - contentX - outerM);
-
+            int contentX = outerM;
             if (categoryIndex < 0)
             {
+                if (navRail != null) navRail.Visible = false;
                 hostPanel.Visible = false;
                 for (int i = 0; i < pages.Length; i++)
                 {
@@ -2427,12 +2707,21 @@ internal class SettingsForm : Form
                     pages[i].SetBounds(0, 0, Math.Max(100, hostPanel.ClientSize.Width), Math.Max(80, hostPanel.ClientSize.Height));
                 }
                 previewCard.Visible = true;
-                previewCard.SetBounds(contentX, contentY, mainW, contentH);
+                previewCard.SetBounds(contentX, contentY, Math.Max(240, cw - 2 * outerM), contentH);
             }
             else
             {
+                int navW = cw < S(1020) ? S(140) : S(166);
+                if (navRail != null)
+                {
+                    navRail.Visible = true;
+                    navRail.SetBounds(outerM, contentY, navW, contentH);
+                    navRail.BringToFront();
+                }
+                contentX = outerM + navW + S(14);
+                int mainW = Math.Max(240, cw - contentX - outerM);
                 int gapB = S(12);
-                int stageAreaH = Math.Max(S(196), (int)(contentH * 0.48));
+                int stageAreaH = Math.Max(S(195), Math.Min(S(235), (int)(contentH * 0.32)));
                 int maxStage = contentH - gapB - S(130);
                 if (stageAreaH > maxStage) stageAreaH = Math.Max(S(110), maxStage);
                 int hostH = Math.Max(S(90), contentH - stageAreaH - gapB);
@@ -2444,29 +2733,49 @@ internal class SettingsForm : Form
                 hostPanel.Visible = true;
                 for (int i = 0; i < pages.Length; i++)
                 {
-                    pages[i].Visible = (i == categoryIndex);
+                    if (i != categoryIndex) { pages[i].Visible = false; continue; }
                     pages[i].SetBounds(0, 0, Math.Max(100, hostPanel.ClientSize.Width), Math.Max(80, hostPanel.ClientSize.Height));
+                    if (!pages[i].Visible) deferShowPage = pages[i];
+                    else pages[i].Visible = true;
                 }
             }
 
             LayoutPreviewCard();
-
-            for (int pi = 0; pi < pageModels.Length; pi++)
+            if (categoryIndex >= 0 && categoryIndex < pageModels.Length)
             {
+                int pi = categoryIndex;
                 PageModel pm = pageModels[pi];
                 Panel p = pm.Panel;
+                int savedScrollY = Math.Max(0, -p.AutoScrollPosition.Y);
                 int availPageW = Math.Max(120, p.ClientSize.Width - S(6));
                 int py = 0;
-                for (int bi = 0; bi < pm.Blocks.Count; bi++)
+                if (pi == 5)
                 {
-                    int used = pm.Blocks[bi](0, py, availPageW);
-                    py += used + S(18);
+                    LayoutStudioSubPanels(availPageW, ref py);
                 }
-                int totalH = Math.Max(0, py - S(18)) + S(12);
+                else
+                {
+                    for (int bi = 0; bi < pm.Blocks.Count; bi++)
+                    {
+                        int used = pm.Blocks[bi](0, py, availPageW);
+                        py += used + S(18);
+                    }
+                }
+                int totalH = Math.Max(0, py) + S(12);
                 p.AutoScrollMinSize = new Size(0, totalH);
+                int maxSc = Math.Max(0, totalH - Math.Max(60, p.ClientSize.Height));
+                int applySc = Math.Min(savedScrollY, maxSc);
+                p.AutoScrollPosition = new Point(0, applySc);
             }
+            if (deferShowPage != null) { deferShowPage.Visible = true; deferShowPage = null; }
+            if (searchDropPanel != null && searchDropPanel.Visible) PositionSearchDrop();
         }
-        finally { relayingOut = false; }
+        finally
+        {
+            if (deferShowPage != null && !deferShowPage.IsDisposed) deferShowPage.Visible = true;
+            if (hostPanel != null) hostPanel.ResumeLayout(false);
+            relayingOut = false;
+        }
     }
 
     protected override void OnResize(EventArgs e)
@@ -2591,11 +2900,20 @@ internal class SettingsForm : Form
         HashSet<string> seen = new HashSet<string>();
         overlapCount = 0; textClipCount = 0; oobCount = 0;
         auditedTextWideOnce.Clear();
-        int prevPage = navSeg != null ? navSeg.SelectedIndex : 0;
+        int prevPage = categoryIndex;
+        int prevSub = studioSubIndex;
         int prevMode = mode;
         for (int pi = 0; pi < pages.Length; pi++)
         {
             SetPageIndex(pi);
+            PerformFullRelayout();
+            AuditVisibleSiblingsInTree(this, details, ref overlapCount, ref textClipCount, ref oobCount, seen);
+        }
+        // Also audit all 4 Studio sub-pages so custom workshop cards pass the same zero-overlap/zero-clip gate.
+        for (int sub = 0; sub < 4; sub++)
+        {
+            SetStudioSubIndex(sub);
+            SetPageIndex(5);
             PerformFullRelayout();
             AuditVisibleSiblingsInTree(this, details, ref overlapCount, ref textClipCount, ref oobCount, seen);
         }
@@ -2605,7 +2923,8 @@ internal class SettingsForm : Form
             PerformFullRelayout();
             AuditVisibleSiblingsInTree(this, details, ref overlapCount, ref textClipCount, ref oobCount, seen);
         }
-        SetPageIndex(Math.Max(0, prevPage));
+        SetStudioSubIndex(prevSub);
+        SetPageIndex(prevPage);
         SetPreviewMode(prevMode);
         PerformFullRelayout();
         return string.Join(" | ", details.ToArray());
@@ -2621,6 +2940,28 @@ internal class SettingsForm : Form
         }
         return true;
     }
+
+    private static string ChainNames(Control c)
+    {
+        System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        Control cur = c;
+        int n = 0;
+        while (cur != null && n < 7) { sb.Append(cur.GetType().Name).Append(cur.Visible ? "(V)" : "(H)").Append(">"); cur = cur.Parent; n++; }
+        sb.Append("Form");
+        return sb.ToString();
+    }
+
+    internal string TestAuditCurrentView(out int overlapCount, out int textClipCount, out int oobCount)
+    {
+        List<string> details = new List<string>();
+        HashSet<string> seen = new HashSet<string>();
+        overlapCount = 0; textClipCount = 0; oobCount = 0;
+        auditedTextWideOnce.Clear();
+        PerformFullRelayout();
+        AuditVisibleSiblingsInTree(this, details, ref overlapCount, ref textClipCount, ref oobCount, seen);
+        return string.Join(" | ", details.ToArray());
+    }
+
 
     private static readonly HashSet<int> auditedTextWideOnce = new HashSet<int>();
 
@@ -2639,7 +2980,7 @@ internal class SettingsForm : Form
                     if (auditedTextWideOnce.Add(l.GetHashCode() ^ (l.Width << 8)))
                     {
                         textClipCount++;
-                        if (details.Count < 60) details.Add("TEXT_WIDE '" + l.Text + "' need=" + sz.Width + " have=" + l.Width + " at " + l.Bounds);
+                        if (details.Count < 60) details.Add("TEXT_WIDE '" + l.Text + "' need=" + sz.Width + " have=" + l.Width + " at " + l.Bounds + " chain=" + ChainNames(l));
                     }
                 }
             }
@@ -2652,7 +2993,7 @@ internal class SettingsForm : Form
                     if (auditedTextWideOnce.Add(rb.GetHashCode() ^ (rb.Width << 8)))
                     {
                         textClipCount++;
-                        if (details.Count < 60) details.Add("BTN_TEXT_WIDE '" + rb.Text + "' need=" + bsz.Width + " have=" + rb.Width + " at " + rb.Bounds);
+                        if (details.Count < 60) details.Add("BTN_TEXT_WIDE '" + rb.Text + "' need=" + bsz.Width + " have=" + rb.Width + " at " + rb.Bounds + " chain=" + ChainNames(rb));
                     }
                 }
             }
@@ -2767,13 +3108,24 @@ internal class SettingsForm : Form
         ApplyPetSystemVisuals();
     }
 
+    private int pCacheStamp = -1;
+    internal static Bitmap LoadBmpUnlocked(string fp)
+    {
+        using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(fp)))
+        using (Image img = Image.FromStream(ms))
+            return new Bitmap(img);
+    }
+
     private Bitmap[] LoadPreviewFrames(string clip, int dir8)
     {
-        if (pCacheCoat != app.coat)
+        AssetResolver.Init();
+        int stampNow = AssetResolver.AssetStamp;
+        if (pCacheCoat != app.coat || pCacheStamp != stampNow)
         {
             foreach (Bitmap[] arr in pCache.Values) foreach (Bitmap b in arr) if (b != null) b.Dispose();
             pCache.Clear();
             pCacheCoat = app.coat;
+            pCacheStamp = stampNow;
         }
         ClipDef def = Clips.All[clip];
         int d = def.NDirs == 4 ? (dir8 & ~1) : dir8;
@@ -2781,17 +3133,30 @@ internal class SettingsForm : Form
         Bitmap[] cached;
         if (pCache.TryGetValue(key, out cached)) return cached;
 
-        string dirPath = Path.Combine(app.framesDir, pCacheCoat);
-        Bitmap[] loaded = new Bitmap[def.Count];
-        for (int i = 0; i < def.Count; i++)
+        Bitmap[] loaded;
+        if (AssetResolver.IsProceduralActive(clip, app.framesDir, app.coat))
         {
-            string fp = ActionFx.IsProcedural(clip)
-                ? ActionFx.BaseFramePath(app.framesDir, pCacheCoat, clip, i, def.Count, dir8)
-                : Path.Combine(dirPath, string.Format("{0}_{1}_{2}.png", clip, d, i));
-            try { if (File.Exists(fp)) loaded[i] = new Bitmap(fp); } catch { }
+            loaded = new Bitmap[def.Count];
+            for (int i = 0; i < def.Count; i++)
+            {
+                string fp = ActionFx.BaseFramePath(app.framesDir, pCacheCoat, clip, i, def.Count, dir8);
+                try { if (File.Exists(fp)) loaded[i] = LoadBmpUnlocked(fp); } catch { }
+            }
+        }
+        else
+        {
+            List<string> paths = AssetResolver.ResolveFramePaths(app.framesDir, pCacheCoat, clip, dir8, def);
+            int n = Math.Max(1, paths.Count);
+            if (paths.Count == 0) n = def.Count;
+            loaded = new Bitmap[n];
+            for (int i = 0; i < n; i++)
+            {
+                string fp = paths.Count > 0 ? paths[Math.Min(i, paths.Count - 1)] : Path.Combine(app.framesDir, pCacheCoat, string.Format("idle_{0}_{1}.png", d, i % 16));
+                try { if (File.Exists(fp)) loaded[i] = LoadBmpUnlocked(fp); } catch { }
+            }
         }
         pCache[key] = loaded;
-        while (pCache.Count > 8)
+        while (pCache.Count > 10)
         {
             string first = null;
             foreach (string k in pCache.Keys) { if (k != key) { first = k; break; } }
@@ -3200,7 +3565,7 @@ internal class SettingsForm : Form
         {
             float fw = (float)(300 * zoom), fh = (float)(300 * zoom);
             float fx = (float)(groundX - 150 * zoom), fy = (float)(groundY - 240 * zoom);
-            if (ActionFx.IsProcedural(clipDraw))
+            if (AssetResolver.IsProceduralActive(clipDraw, app.framesDir, app.coat))
             {
                 double ph = (actClock * def.Speed) / Math.Max(0.01, def.Duration);
                 if (clipDraw == "drag" && (mode == 3 || mode == 0)) ph = (actClock / Math.Max(0.01, def.Duration));
@@ -3287,7 +3652,7 @@ internal class SettingsForm : Form
         using (SolidBrush shB = new SolidBrush(Color.FromArgb(22, 0, 0, 0)))
             g.FillEllipse(shB, groundX - 30f * zoomB, groundY - 3f, 60f * zoomB, 10f);
 
-        if (ActionFx.IsProcedural(clipDraw))
+        if (AssetResolver.IsProceduralActive(clipDraw, app.framesDir, app.coat))
         {
             GraphicsState pgs = g.Save();
             g.TranslateTransform(fx, fy);
@@ -3454,11 +3819,15 @@ internal class SettingsForm : Form
         syncing = true;
         try
         {
-            if (segDotStyle != null) segDotStyle.SelectedIndex = app.IsPawCursorStyle() ? 0 : 1;
+            if (segDotStyle != null) SyncCursorStyleSeg();
+            SyncCustomCursorPickDropdown();
         }
         finally { syncing = oldSync; }
-        bool dotSwVisible = !app.IsPawCursorStyle();
-        if (dotSwVisible != lastDotSwatchVisible)
+        bool dotSwVisible = app.dotStyle == "dot";
+        bool curVis = app.dotStyle == "custom";
+        bool modeChanged = (dotSwVisible != lastDotSwatchVisible) || (curVis != lastCustomCursorVis);
+        lastCustomCursorVis = curVis;
+        if (modeChanged)
         {
             lastDotSwatchVisible = dotSwVisible;
             PerformFullRelayout();

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -76,6 +76,9 @@ internal class CursorManager
     private bool cursorAppliedOnce = false;
     private bool pawStyle = true;
     private string pawCoat = "black";
+    private string cursorStyleMode = "paw"; // "paw", "dot", "custom"
+    private string customNormalPath = "";
+    private string customPressPath = "";
 
     private static readonly Color PawBlack = Color.FromArgb(18, 18, 20);
     private static readonly Color WhitePawNormal = Color.FromArgb(0xA8, 0xB0, 0xBE);
@@ -96,10 +99,30 @@ internal class CursorManager
         EnsureCurFiles();
     }
 
-    public bool IsPawStyle { get { return pawStyle; } }
+    public bool IsPawStyle { get { return cursorStyleMode == "paw"; } }
+    public bool IsCustomStyle { get { return cursorStyleMode == "custom"; } }
     public string PawCoat { get { return pawCoat; } }
-    public string ActiveCurPath { get { return pawStyle ? PawPath : DotPath; } }
-    private string ActivePressPath { get { return pawStyle ? PawPressPath : PressPath; } }
+    public string ActiveCurPath
+    {
+        get
+        {
+            if (cursorStyleMode == "custom" && !string.IsNullOrEmpty(customNormalPath) && File.Exists(customNormalPath))
+                return customNormalPath;
+            return pawStyle ? PawPath : DotPath;
+        }
+    }
+    private string ActivePressPath
+    {
+        get
+        {
+            if (cursorStyleMode == "custom")
+            {
+                if (!string.IsNullOrEmpty(customPressPath) && File.Exists(customPressPath)) return customPressPath;
+                return ActiveCurPath;
+            }
+            return pawStyle ? PawPressPath : PressPath;
+        }
+    }
 
     private static string NormalizePawCoat(string c)
     {
@@ -228,9 +251,23 @@ internal class CursorManager
         return p;
     }
 
-    private void SaveCurBitmap(string path, Bitmap bmp, int hotX, int hotY)
+    public static void WriteCurBitmapStatic(string path, Bitmap bmp, int hotX, int hotY)
+    {
+        SaveCurBitmap(path, bmp, hotX, hotY);
+    }
+
+    private static void SaveCurBitmap(string path, Bitmap bmp, int hotX, int hotY)
     {
         int cs = bmp.Width;
+        if (bmp.Height != cs)
+        {
+            using (Bitmap sq = new Bitmap(cs, cs, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(sq)) g.DrawImage(bmp, 0, 0, cs, cs);
+                SaveCurBitmap(path, sq, hotX, hotY);
+            }
+            return;
+        }
         BitmapData bd = bmp.LockBits(new Rectangle(0, 0, cs, cs), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         int stride = bd.Stride;
         byte[] raw = new byte[stride * cs];
@@ -302,10 +339,21 @@ internal class CursorManager
         dotFill = dotColorValue;
         dotRatio = Math.Max(0.08, Math.Min(0.32, ratio));
         pawStyle = usePaw;
+        cursorStyleMode = usePaw ? "paw" : "dot";
         pawCoat = NormalizePawCoat(coatKey);
         UpdatePawPaths();
         EnsureCurFiles();
         if (DotApplied) { ApplyDot(); }
+    }
+
+    public void SetCustomCursor(string normalAbsPath, string pressAbsPath)
+    {
+        customNormalPath = normalAbsPath ?? "";
+        customPressPath = pressAbsPath ?? "";
+        cursorStyleMode = "custom";
+        pawStyle = false;
+        cachedPressDown = false; // force refresh on next Apply/PressState
+        if (DotApplied) ApplyDot();
     }
 
     public string ReadOriginalArrow()

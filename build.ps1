@@ -22,15 +22,12 @@ Write-Host "1/4 编译 Uninstall.exe ..."
 if ($LASTEXITCODE -ne 0) { throw "Uninstall.exe 编译失败" }
 
 Write-Host "2/4 编译 CatCursorPet.exe ..."
+$allSources = @(Get-ChildItem -Path (Join-Path $srcDir "*.cs") | Sort-Object Name | ForEach-Object { $_.FullName }) + (Join-Path $root "VersionInfo.cs")
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 `
     "/win32icon:$instSrcDir\cat.ico" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+    /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll `
     "/out:$desktop\CatCursorPet.exe" `
-    (Join-Path $srcDir "Native.cs") (Join-Path $srcDir "PetModels.cs") `
-    (Join-Path $srcDir "PetMain.cs") (Join-Path $srcDir "SettingsForm.cs") `
-    (Join-Path $srcDir "ActionFx.cs") (Join-Path $srcDir "BioPet.cs") (Join-Path $srcDir "PortalFx.cs") `
-    (Join-Path $srcDir "GuideForm.cs") `
-    (Join-Path $srcDir "HeadAnchors.cs") (Join-Path $srcDir "PetAudio.cs") (Join-Path $srcDir "PlaygroundControls.cs") `
-    (Join-Path $root "VersionInfo.cs")
+    $allSources
 if ($LASTEXITCODE -ne 0) { throw "CatCursorPet.exe 编译失败" }
 
 Write-Host "3/4 打包安装资源 payload.zip ..."

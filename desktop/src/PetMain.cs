@@ -162,7 +162,10 @@ internal class PetAppContext : ApplicationContext
 
     internal string dotColorHex = "#FFFFFF";
     internal double dotSizeRatio = 0.16;
-    internal string dotStyle = "paw"; // "paw" = 猫爪（颜色跟随猫肤色）, "dot" = 经典小圆点
+        public bool IsCatVisible { get { return catVisible; } }
+    internal string dotStyle = "paw"; // "paw" = 猫爪（颜色跟随猫肤色）, "dot" = 经典小圆点, "custom" = 工坊自定义光标
+    internal string customCursorId = "";
+    internal string activeModelId = "";
     internal SettingsForm settingsFormRef = null;
 
     // Yarn-ball play mode (circle gesture trigger; click on cat body exits)
@@ -283,6 +286,8 @@ internal class PetAppContext : ApplicationContext
         portalMuteForTest = (selfTestSeconds > 0);
         portalFx = new PortalFx(framesDir, Path.Combine(baseDir, "sounds"));
         portalFx.MuteSoundsForTest = portalMuteForTest;
+        AssetResolver.Init();
+        CustomAssetStore.InitForDir(baseDir);
         LoadSettings();
         portalFx.PortalEnabled = portalEnabled;
         portalFx.PortalSoundEnabled = portalSoundEnabled;
@@ -313,7 +318,10 @@ internal class PetAppContext : ApplicationContext
         ApplyDotStyleToCursor();
         if (dotEnabled) cursors.ApplyDot();
         if (!dotEnabled && cursors.DotApplied) cursors.RestoreOriginal();
+        string keepModelAtBoot = activeModelId;
         SetCoat(coat);
+        if (!string.IsNullOrEmpty(keepModelAtBoot) && CustomAssetStore.Instance.GetModel(keepModelAtBoot) != null)
+            SetActiveCustomModelPublic(keepModelAtBoot);
 
         hookProc = new Native.LowLevelProc(LowLevelMouseCallback);
         hookHandle = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, hookProc, Native.GetModuleHandle(null), 0);
@@ -520,7 +528,9 @@ internal class PetAppContext : ApplicationContext
                             case "dotColor": if (v.Length >= 4) dotColorHex = v; break;
                             case "dotSize": if (isD) dotSizeRatio = Clamp(dv, 0.08, 0.30); break;
                             case "dot": dotEnabled = v != "0"; break;
-                            case "dotStyle": dotStyle = (v == "dot" ? "dot" : "paw"); break;
+                            case "dotStyle": dotStyle = (v == "dot" ? "dot" : (v == "custom" ? "custom" : "paw")); break;
+                            case "customCursorId": customCursorId = v ?? ""; break;
+                            case "activeModelId": activeModelId = v ?? ""; break;
                             case "dragEnabled": if (isB) dragEnabled = bv; break;
                             case "dragHintCursor": if (isB) dragHintCursor = bv; break;
                             case "guideShown": guideShown = (v == "1" || (isB && bv)); break;
@@ -641,6 +651,8 @@ internal class PetAppContext : ApplicationContext
             sb.Append("dotColor=").Append(dotColorHex).Append('\n');
             sb.Append("dotSize=").Append(InvD(dotSizeRatio)).Append('\n');
             sb.Append("dotStyle=").Append(dotStyle).Append('\n');
+            sb.Append("customCursorId=").Append(customCursorId ?? "").Append('\n');
+            sb.Append("activeModelId=").Append(activeModelId ?? "").Append('\n');
             sb.Append("dragEnabled=").Append(dragEnabled).Append('\n');
             sb.Append("dragHintCursor=").Append(dragHintCursor).Append('\n');
             sb.Append("dragSwing=").Append(InvD(dragSwingScale)).Append('\n');
@@ -659,16 +671,82 @@ internal class PetAppContext : ApplicationContext
     {
         Color c = Color.White;
         try { c = ColorTranslator.FromHtml(dotColorHex); } catch { }
-        cursors.SetStyle(c, dotSizeRatio, dotStyle == "paw", coat);
+        if (dotStyle == "custom")
+        {
+            CursorItem ci = ResolveCustomCursorItem();
+            if (ci != null)
+            {
+                string np = CustomAssetStore.Instance.AbsFromRel(ci.NormalRel);
+                string pp = string.IsNullOrEmpty(ci.PressRel) ? null : CustomAssetStore.Instance.AbsFromRel(ci.PressRel);
+                cursors.SetCustomCursor(np, pp);
+            }
+            else
+            {
+                cursors.SetStyle(c, dotSizeRatio, true, coat);
+            }
+        }
+        else cursors.SetStyle(c, dotSizeRatio, dotStyle == "paw", coat);
+    }
+
+    private CursorItem ResolveCustomCursorItem()
+    {
+        try
+        {
+            CustomAssetStore store = CustomAssetStore.Instance;
+            CursorItem ci = !string.IsNullOrEmpty(customCursorId) ? store.GetCursor(customCursorId) : null;
+            if (ci == null)
+            {
+                List<CursorItem> all = store.GetCursors();
+                if (all.Count > 0) ci = all[all.Count - 1];
+            }
+            return ci;
+        }
+        catch { return null; }
     }
 
     internal void SetDotStyle(string style)
     {
-        dotStyle = (style == "dot") ? "dot" : "paw";
+        string next = (style == "dot") ? "dot" : (style == "custom" ? "custom" : "paw");
+        if (next == "custom" && ResolveCustomCursorItem() == null) next = "paw";
+        dotStyle = next;
         ApplyDotStyleToCursor();
         if (dotEnabled && catVisible) cursors.ApplyDot();
         SaveSettings();
         RefreshMenuChecks();
+    }
+
+    internal bool SelectCustomCursorPublic(string cursorId)
+    {
+        CursorItem ci = CustomAssetStore.Instance.GetCursor(cursorId);
+        if (ci == null) return false;
+        customCursorId = cursorId;
+        dotStyle = "custom";
+        dotEnabled = true;
+        ApplyDotStyleToCursor();
+        if (catVisible) cursors.ApplyDot();
+        SaveSettings();
+        RefreshMenuChecks();
+        return true;
+    }
+
+    internal bool SetActiveCustomModelPublic(string modelIdOrEmpty)
+    {
+        string id = string.IsNullOrEmpty(modelIdOrEmpty) ? "" : modelIdOrEmpty;
+        if (id.Length > 0 && CustomAssetStore.Instance.GetModel(id) == null) return false;
+        activeModelId = id;
+        CustomAssetStore.Instance.SetActiveModel(id);
+        RefreshCustomAssetsPublic();
+        SaveSettings();
+        RefreshMenuChecks();
+        return true;
+    }
+
+    internal void RefreshCustomAssetsPublic()
+    {
+        ClearFrameCache();
+        lock (headBoxLock) headBoxCache.Clear();
+        PreloadCurrentClipFrames();
+        if (settingsFormRef != null && !settingsFormRef.IsDisposed) settingsFormRef.RefreshFromStudioChange();
     }
 
     internal void ResetAllToDefaults()
@@ -812,9 +890,69 @@ internal class PetAppContext : ApplicationContext
         itemVisible = new ToolStripMenuItem("显示小猫 (Ctrl+Alt+C)");
         itemVisible.Click += delegate { ToggleCat(); };
         menu.Items.Add(itemVisible);
-        itemDot = new ToolStripMenuItem(dotStyle == "paw" ? "猫爪系统光标（随猫换色）" : "白色小圆点系统光标");
+        itemDot = new ToolStripMenuItem("启用替换系统光标");
         itemDot.Click += delegate { ToggleDotCursor(); };
         menu.Items.Add(itemDot);
+        ToolStripMenuItem dotStyleMenu = new ToolStripMenuItem("光标样式");
+        ToolStripMenuItem dsPaw = new ToolStripMenuItem("猫爪光标（随猫肤色变色）");
+        dsPaw.Click += delegate { SetDotStyle("paw"); };
+        ToolStripMenuItem dsDot = new ToolStripMenuItem("经典小圆点光标");
+        dsDot.Click += delegate { SetDotStyle("dot"); };
+        ToolStripMenuItem dsCustom = new ToolStripMenuItem("自定义光标（来自工坊）");
+        dsCustom.Click += delegate { SetDotStyle("custom"); };
+        dotStyleMenu.DropDownItems.Add(dsPaw);
+        dotStyleMenu.DropDownItems.Add(dsDot);
+        dotStyleMenu.DropDownItems.Add(dsCustom);
+        menu.Items.Add(dotStyleMenu);
+
+        ToolStripMenuItem modelTrayMenu = new ToolStripMenuItem("外观包（皮肤套装）");
+        modelTrayMenu.DropDownOpening += delegate
+        {
+            modelTrayMenu.DropDownItems.Clear();
+            ToolStripMenuItem noneMi = new ToolStripMenuItem("关闭外观包（用内置猫）");
+            noneMi.Checked = string.IsNullOrEmpty(activeModelId);
+            noneMi.Click += delegate { SetActiveCustomModelPublic(""); };
+            modelTrayMenu.DropDownItems.Add(noneMi);
+            foreach (CustomModelItem m in CustomAssetStore.Instance.GetModels())
+            {
+                string mid = m.Id;
+                ToolStripMenuItem mi = new ToolStripMenuItem(m.Name);
+                mi.Checked = activeModelId == mid;
+                mi.Click += delegate { SetActiveCustomModelPublic(mid); };
+                modelTrayMenu.DropDownItems.Add(mi);
+            }
+            modelTrayMenu.DropDownItems.Add(new ToolStripSeparator());
+            ToolStripMenuItem goM = new ToolStripMenuItem("去工坊管理外观包…");
+            goM.Click += delegate { OpenStudioFromTray(3); };
+            modelTrayMenu.DropDownItems.Add(goM);
+        };
+        menu.Items.Add(modelTrayMenu);
+
+        ToolStripMenuItem customActTray = new ToolStripMenuItem("点播自定义动作");
+        customActTray.DropDownOpening += delegate
+        {
+            customActTray.DropDownItems.Clear();
+            int cnt = 0;
+            foreach (CustomActionItem a in CustomAssetStore.Instance.GetCustomActions())
+            {
+                if (!a.Enabled) continue;
+                string aid = a.Id;
+                ToolStripMenuItem mi = new ToolStripMenuItem(a.Title);
+                mi.Click += delegate { RequestPlayCustomAction(aid); };
+                customActTray.DropDownItems.Add(mi);
+                cnt++;
+            }
+            if (cnt == 0)
+            {
+                ToolStripMenuItem emptyMi = new ToolStripMenuItem("（还没导入自定义动作）") { Enabled = false };
+                customActTray.DropDownItems.Add(emptyMi);
+            }
+            customActTray.DropDownItems.Add(new ToolStripSeparator());
+            ToolStripMenuItem goA = new ToolStripMenuItem("去工坊导入动作…");
+            goA.Click += delegate { OpenStudioFromTray(2); };
+            customActTray.DropDownItems.Add(goA);
+        };
+        menu.Items.Add(customActTray);
         itemAway = new ToolStripMenuItem("打字时躲到一边玩");
         itemAway.Click += delegate { awayEnabled = !awayEnabled; if (!awayEnabled) awayMode = false; SaveSettings(); RefreshMenuChecks(); };
         menu.Items.Add(itemAway);
@@ -838,7 +976,7 @@ internal class PetAppContext : ApplicationContext
 
         tray = new NotifyIcon();
         tray.Icon = MakeTrayIcon();
-        tray.Text = "Cat Cursor v1.1.1 桌面小猫（左键设置 · 右键菜单）";
+        tray.Text = "Cat Cursor v" + VersionInfo.CurrentVersion + " 桌面小猫（左键设置 · 右键菜单）";
         tray.ContextMenuStrip = menu;
         tray.MouseUp += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenSettingsPanel(); };
         tray.Visible = true;
@@ -852,7 +990,7 @@ internal class PetAppContext : ApplicationContext
         for (int i = 0; i < coatItems.Length; i++) coatItems[i].Checked = coat == keys[i];
         itemVisible.Checked = catVisible;
         itemDot.Checked = dotEnabled;
-        itemDot.Text = (dotStyle == "paw") ? "猫爪系统光标（随猫换色）" : "白色小圆点系统光标";
+        itemDot.Text = dotEnabled ? "关闭自定义系统光标（恢复系统箭头）" : "启用自定义系统光标";
         if (itemAway != null) itemAway.Checked = awayEnabled;
         if (itemCircle != null) itemCircle.Checked = circleEnabled;
         if (itemYarnNow != null) itemYarnNow.Checked = yarnMode;
@@ -919,23 +1057,21 @@ internal class PetAppContext : ApplicationContext
     internal void RequestCoatChangePublic(string target) { RequestCoatChange(target); }
     private System.Media.SoundPlayer sndPreviewLaowu;
     private MemoryStream msPreviewLaowu;
+    private void OpenStudioFromTray(int sub)
+    {
+        OpenSettingsPanel();
+        if (settingsFormRef != null && !settingsFormRef.IsDisposed)
+        {
+            settingsFormRef.SetPageIndex(5);
+            settingsFormRef.SetStudioSubIndex(sub);
+        }
+    }
+
     internal void PlayLaowuPreviewPublic()
     {
         if (portalMuteForTest) return;
-        try
-        {
-            string fp = Path.Combine(Path.Combine(baseDir, "sounds"), "laowu_one.wav");
-            if (!File.Exists(fp)) return;
-            if (sndPreviewLaowu == null) sndPreviewLaowu = new System.Media.SoundPlayer();
-            try { sndPreviewLaowu.Stop(); } catch { }
-            byte[] bytes = File.ReadAllBytes(fp);
-            if (msPreviewLaowu != null) msPreviewLaowu.Dispose();
-            msPreviewLaowu = new MemoryStream(bytes);
-            sndPreviewLaowu.Stream = msPreviewLaowu;
-            sndPreviewLaowu.Load();
-            sndPreviewLaowu.Play();
-        }
-        catch { }
+        EnsureAudio();
+        if (audio != null) { audio.PreviewSlot("laowu_one"); return; }
     }
 
     internal void RequestCoatChange(string target)
@@ -1006,10 +1142,17 @@ internal class PetAppContext : ApplicationContext
 
     internal void SetCoat(string c)
     {
+        if (c != "white" && c != "black" && c != "orange") c = "white";
+        bool modelWasOn = !string.IsNullOrEmpty(activeModelId);
+        if (modelWasOn)
+        {
+            activeModelId = "";
+            try { CustomAssetStore.Instance.SetActiveModel(""); CustomAssetStore.NotifyAssetChanged(); } catch { }
+        }
         coat = c;
         ClearFrameCache();
         if (tray != null) { tray.Icon.Dispose(); tray.Icon = MakeTrayIcon(); }
-        if (cursors != null && cursors.IsPawStyle) ApplyDotStyleToCursor();
+        if (cursors != null && (cursors.IsPawStyle || cursors.IsCustomStyle)) ApplyDotStyleToCursor();
         SaveSettings();
         RefreshMenuChecks();
         PreloadCurrentClipFrames();
@@ -1021,6 +1164,7 @@ internal class PetAppContext : ApplicationContext
             foreach (Bitmap b in arr) if (b != null) b.Dispose();
         frameCache.Clear();
         lruKeys.Clear();
+        try { lock (headBoxLock) headBoxCache.Clear(); } catch { }
     }
 
     // Resolve exact sprite direction index for a clip: 4-dir clips use symmetric front/right/back/left sectors
@@ -1035,37 +1179,54 @@ internal class PetAppContext : ApplicationContext
 
     private Bitmap[] GetClipFrames(string clip, int dir8)
     {
+        if (!Clips.All.ContainsKey(clip)) clip = "idle";
         ClipDef def = Clips.All[clip];
+        if (dir8 < 0 || dir8 > 7) dir8 = ((dir8 % 8) + 8) % 8;
         int d = def.NDirs == 4 ? (dir8 & ~1) : dir8;
-        string key = clip + "_" + d;
+        string key = AssetResolver.AssetStamp + "|" + clip + "_" + d + "_" + ResolveEffectiveCoatForKey();
         Bitmap[] arr;
         if (frameCache.TryGetValue(key, out arr))
         {
             lruKeys.Remove(key); lruKeys.Add(key);
             return arr;
         }
-        string dirPath = Path.Combine(framesDir, coat);
-        arr = new Bitmap[def.Count];
-        for (int i = 0; i < def.Count; i++)
+        arr = new Bitmap[Math.Max(1, def.Count)];
+        List<string> paths = AssetResolver.ResolveFramePaths(framesDir, coat, clip, dir8, def);
+        for (int i = 0; i < arr.Length; i++)
         {
-            string fp = ActionFx.IsProcedural(clip)
-                ? ActionFx.BaseFramePath(framesDir, coat, clip, i, def.Count, dir8)
-                : Path.Combine(dirPath, string.Format("{0}_{1}_{2}.png", clip, d, i));
-            if (File.Exists(fp)) arr[i] = new Bitmap(fp);
+            string fp = (paths != null && i < paths.Count) ? paths[i] : null;
+            Bitmap b = SettingsForm.LoadBmpUnlocked(fp);
+            if (b == null && i > 0) b = arr[i - 1];
+            arr[i] = b;
+        }
+        // Fill any leading nulls from the first valid frame; ultimate fallback to idle front
+        Bitmap firstValid = null;
+        for (int i = 0; i < arr.Length; i++) if (arr[i] != null) { firstValid = arr[i]; break; }
+        for (int i = 0; i < arr.Length; i++) if (arr[i] == null) arr[i] = firstValid;
+        if (firstValid == null && clip != "idle")
+        {
+            foreach (Bitmap b0 in arr) if (b0 != null) b0.Dispose();
+            return GetClipFrames("idle", 0);
         }
         frameCache[key] = arr;
         lruKeys.Add(key);
-        while (lruKeys.Count > 14)
+        while (lruKeys.Count > 16)
         {
             string oldKey = lruKeys[0]; lruKeys.RemoveAt(0);
             Bitmap[] oldArr;
             if (frameCache.TryGetValue(oldKey, out oldArr))
             {
-                foreach (Bitmap b in oldArr) if (b != null) b.Dispose();
+                foreach (Bitmap b in oldArr) if (b != null && Array.IndexOf(arr, b) < 0) b.Dispose();
                 frameCache.Remove(oldKey);
             }
         }
         return arr;
+    }
+
+    private string ResolveEffectiveCoatForKey()
+    {
+        string eff = AssetResolver.ResolveEffectiveCoat(coat);
+        return eff + (AssetResolver.GetActiveModel() != null ? ("@" + AssetResolver.GetActiveModel().Id) : "");
     }
 
     private void PreloadCurrentClipFrames()
@@ -1137,6 +1298,14 @@ internal class PetAppContext : ApplicationContext
                 dbgLDowns++;
                 hookDownSeen++;
                 int mx = Marshal.ReadInt32(lParam, 0), my = Marshal.ReadInt32(lParam, 4);
+                if (catVisible && runSelfTestSeconds <= 0 && !yarnMode)
+                {
+                    int nowClickMs = Environment.TickCount;
+                    int cdx = mx - lastLeftClickX, cdy = my - lastLeftClickY;
+                    if (lastLeftClickTickMs > 0 && nowClickMs - lastLeftClickTickMs < 360 && cdx * cdx + cdy * cdy < 14 * 14 && HitCatBody(mx, my))
+                        System.Threading.Interlocked.Increment(ref customDoubleCatPending);
+                    lastLeftClickTickMs = nowClickMs; lastLeftClickX = mx; lastLeftClickY = my;
+                }
                 if (yarnMode && catVisible && HitYarnBall(mx, my))
                 {
                     // Hold to drag yarn ball (Drag yarn); a clean click without movement recalls the cat & meows
@@ -1215,7 +1384,7 @@ internal class PetAppContext : ApplicationContext
             {
                 lastBtnMs = Environment.TickCount;
                 if (msg == Native.WM_RBUTTONDOWN) { if (clickPawEnabled && trigRightClick) pendingPaw = 2; idleClock = 0; }
-                else { if (clickPawEnabled && trigMiddleClick) pendingPaw = 3; idleClock = 0; }
+                else { if (clickPawEnabled && trigMiddleClick) pendingPaw = 3; idleClock = 0; if (runSelfTestSeconds <= 0) System.Threading.Interlocked.Increment(ref customMiddleClicksPending); }
             }
             else if (msg == WM_MOUSEWHEEL_MSG)
             {
@@ -1315,6 +1484,10 @@ internal class PetAppContext : ApplicationContext
 
     private float[] ComputeExactVisualBox(string clip, int ndir, int idx)
     {
+        float mcx, mcy, mrx, mry;
+        if (AssetResolver.TryGetManualHeadBox(clip, out mcx, out mcy, out mrx, out mry))
+            return new float[] { mcx, mcy, mrx, mry };
+
         float hx = 150f, hy = 165f, hrx = 28f, hry = 32f;
         HeadAnchors.TryGet(clip, ndir, idx, out hx, out hy, out hrx, out hry);
 
@@ -1595,6 +1768,7 @@ internal class PetAppContext : ApplicationContext
         velX = 0; velY = 0; swingVel = 0; swingAngle = 0; liftHeightPx = 0; landSquashClock = 0;
         Native.POINT mpB = GetEffectiveCursorPos(); prevDragMx = mpB.X; prevDragMy = mpB.Y;
         SetClip("drag"); clipClock = 0; idleClock = 0;
+        PlaySlotSafe("grab_meow", 0.85, 180);
         ShowBubble("喵呜~ 带我去哪", 2.4);
         if (tray != null) tray.Text = "正在拎起小猫 · 松手放下";
         PreloadCurrentClipFrames();
@@ -1607,6 +1781,7 @@ internal class PetAppContext : ApplicationContext
         dragging = false; dragDemoActive = false; testHoldDragButton = false;
         dragPending = false; swallowDragLeftUp = false;
         landSquashClock = 0.42;
+        PlaySlotSafe("drop_land", 0.85, 180);
         liftHeightPx = 0;
         swingVel *= 0.3;
         if (dragReleaseMode == 1)
@@ -1787,6 +1962,7 @@ internal class PetAppContext : ApplicationContext
             yarnTail[i] = new PointF((float)(yarnHomeX + i * 5 * s), (float)(yarnHomeY + i * 1.2 * s));
 
         pendingPaw = 0;
+        PlaySlotSafe("yarn_spawn", 0.8, 250);
         SetClip("walk"); clipClock = 0; PreloadCurrentClipFrames();
         if (tray != null) tray.Text = "玩毛线球中：点一下毛线球恢复跟随";
         RefreshMenuChecks();
@@ -1874,6 +2050,17 @@ internal class PetAppContext : ApplicationContext
         if (trickSpinEnabled) pool.Add("spinFall");
         if (trickPurrEnabled) pool.Add("purr360");
         if (trickYawnEnabled) pool.Add("yawnStretch");
+        try
+        {
+            foreach (CustomActionItem ca in CustomAssetStore.Instance.GetCustomActions())
+            {
+                if (!ca.Enabled || !ca.InRandomPool || ca.Mode != "new") continue;
+                if (!Clips.All.ContainsKey(ca.Id)) continue;
+                int w = Math.Max(1, Math.Min(10, ca.PoolWeight));
+                for (int k = 0; k < w; k++) pool.Add(ca.Id);
+            }
+        }
+        catch { }
         return pool;
     }
 
@@ -2277,6 +2464,7 @@ internal class PetAppContext : ApplicationContext
         if (curClip != name)
         {
             curClip = name; clipClock = 0;
+            if (name != customOneShotClip) customOneShotClip = null;
             PlayClipEnterSound(name);
         }
     }
@@ -2284,6 +2472,7 @@ internal class PetAppContext : ApplicationContext
     internal void RestartClipWithSound(string name)
     {
         curClip = name; clipClock = 0; idleClock = 0;
+        if (name != customOneShotClip) customOneShotClip = null;
         PlayClipEnterSound(name);
         PreloadCurrentClipFrames();
     }
@@ -2298,23 +2487,61 @@ internal class PetAppContext : ApplicationContext
         {
             audio.Enabled = soundEnabled;
             audio.MuteForTest = portalMuteForTest || (runSelfTestSeconds > 0);
+            if (portalFx != null) portalFx.AudioSink = audio;
         }
+    }
+
+    private void PlaySlotSafe(string slotKey, double loud, int minGapMs)
+    {
+        EnsureAudio();
+        if (audio != null) audio.PlaySlot(slotKey, loud, minGapMs);
     }
 
     private void PlayClipEnterSound(string name)
     {
         EnsureAudio();
         if (audio == null) return;
-        if (name == "meow") audio.PlayRandomMeow(0.8, false);
-        else if (name == "pawLeft" || name == "pawRight") audio.PlayPat();
-        else if (name == "pawBoth") audio.Play("pats", 0.85, 90);
-        else if (name == "purr360") audio.PlayPurr();
-        else if (name == "roll") audio.PlayRoll();
+        if (name == "meow") audio.PlaySlot("meow", 0.8, 120);
+        else if (name == "pawLeft" || name == "pawRight") audio.PlaySlot("pat", 0.85, 60);
+        else if (name == "pawBoth") audio.PlaySlot("pats", 0.85, 90);
+        else if (name == "purr360") audio.PlaySlot("purr", 0.85, 200);
+        else if (name == "roll") audio.PlaySlot("roll", 0.85, 200);
         else if (name == "spinFall")
         {
             double nowS = DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerSecond;
             delayedSfx.Add(new DelayedSfx("fall", nowS + 0.45));
         }
+        else
+        {
+            PlayCustomActionAudio(name);
+        }
+    }
+
+    private readonly Dictionary<string, double> customActionSoundLastPlay = new Dictionary<string, double>();
+
+    private void PlayCustomActionAudio(string clipName)
+    {
+        if (!soundEnabled || portalMuteForTest || runSelfTestSeconds > 0) return;
+        CustomActionItem ca = AssetResolver.GetCustomNewAction(clipName);
+        bool isOv = false;
+        if (ca == null) { ca = AssetResolver.FindOverride(clipName); isOv = (ca != null); }
+        if (ca != null && !string.IsNullOrEmpty(ca.SoundRel))
+        {
+            string fp = CustomAssetStore.Instance.AbsFromRel(ca.SoundRel);
+            if (File.Exists(fp))
+            {
+                bool mp3 = fp.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase);
+                double lenSec = 0; int lms;
+                if (CustomMci.TryGetLengthMs(fp, mp3, out lms)) lenSec = lms / 1000.0;
+                double lastT;
+                double nowT = Environment.TickCount / 1000.0;
+                if (customActionSoundLastPlay.TryGetValue(clipName, out lastT) && nowT - lastT < Math.Max(0.4, lenSec * 0.8)) return;
+                customActionSoundLastPlay[clipName] = nowT;
+                CustomMci.PlayAsync(fp, 850, isOv ? "custom_ov_" + clipName : "custom_act_" + clipName, 3);
+                return;
+            }
+        }
+        if (ca != null || isOv) PlaySlotSafe("action_enter", 0.85, 120);
     }
 
     private static double WrapAngle(double a)
@@ -2398,6 +2625,7 @@ internal class PetAppContext : ApplicationContext
         }
         EnsureAudio();
         double nowSecAbs = DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerSecond;
+        PollCustomTriggers(dt, nowSecAbs);
 
         // Pending wheel pulses -> Scroll roll (original scrollPulse: 0.25s cooldown, wakes sleeping cat)
         if (pendingWheelDelta != 0)
@@ -2434,7 +2662,11 @@ internal class PetAppContext : ApplicationContext
             {
                 string k = delayedSfx[di].Key;
                 delayedSfx.RemoveAt(di);
-                if (audio != null && soundEnabled) audio.Play(k, 0.9, 400);
+                if (audio != null && soundEnabled)
+                {
+                    if (k == "fall") PlaySlotSafe("fall", 0.9, 400);
+                    else audio.Play(k, 0.9, 400);
+                }
             }
         }
 
@@ -2502,13 +2734,24 @@ internal class PetAppContext : ApplicationContext
             else
             {
                 SetClip(dc); clipClock = 0; idleClock = 0; PreloadCurrentClipFrames();
-                if (dc == "loaf")
+                CustomActionItem demoCa = AssetResolver.GetCustomNewAction(dc);
+                if (demoCa != null)
+                {
+                    resumeHoldClock = TrickHoldSeconds(dc) + 0.05;
+                    customOneShotClip = demoCa.Loop ? dc : null;
+                    PlayCustomActionAudio(dc);
+                }
+                else if (dc == "loaf")
                 {
                     loafMinHoldTimer = 5.0; mouseStillSec = 0; loafCooldown = 0;
                     ShowBubble("揣手手，变成小面包~", 2.2);
                 }
                 else if (dc != "walk" && dc != "run")
-                    resumeHoldClock = ActionFx.IsNewTrick(dc) ? (TrickHoldSeconds(dc) + 0.05) : 0.85;
+                {
+                    CustomActionItem ovCa = AssetResolver.FindOverride(dc);
+                    resumeHoldClock = (ActionFx.IsNewTrick(dc) || ovCa != null) ? (TrickHoldSeconds(dc) + 0.05) : 0.85;
+                    if (ovCa != null && ovCa.Loop) customOneShotClip = dc;
+                }
             }
         }
 
@@ -2837,6 +3080,7 @@ internal class PetAppContext : ApplicationContext
         {
             SetClip("walk"); PreloadCurrentClipFrames();
         }
+        if (!Clips.All.ContainsKey(curClip)) curClip = "idle";
         ClipDef def = Clips.All[curClip];
         bool oneShot = !def.Loop;
 
@@ -2952,6 +3196,20 @@ internal class PetAppContext : ApplicationContext
                     SetClip(next);
                     idleClock = 0;
                 }
+            }
+        }
+        else if (curClip != null && curClip == customOneShotClip)
+        {
+            // Loop-capable custom action triggered by hotkey / tray / click: play exactly one full cycle then return
+            double scaledLoopT = clipClock * def.Speed;
+            if (scaledLoopT >= def.Duration)
+            {
+                customOneShotClip = null;
+                resumeHoldClock = 0;
+                string nx = (!string.IsNullOrEmpty(def.Next) && Clips.All.ContainsKey(def.Next)) ? def.Next : "idle";
+                if (nx != "sleep" && nx != "lieDown" && distCursor > 34 * s && !awayMode && !yarnMode) nx = "walk";
+                if (yarnMode) nx = "sit";
+                SetClip(nx); clipClock = 0; idleClock = 0;
             }
         }
         else if (portalFx != null && portalFx.Active)
@@ -3283,8 +3541,10 @@ internal class PetAppContext : ApplicationContext
             if (idx < 0) idx = 0;
             if (idx >= cur.Count) idx = cur.Count - 1;
 
-            bool proc = ActionFx.IsProcedural(curClip);
-            RenderFrame(frames[idx], winX, winY, yarnMode, proc ? curClip : null, proc ? (localT / cur.Duration) : 0, ndir);
+            bool proc = AssetResolver.IsProceduralActive(curClip, framesDir, coat);
+            int drawIdx = idx; if (frames != null && frames.Length > 0 && drawIdx >= frames.Length) drawIdx = frames.Length - 1;
+            if (drawIdx < 0) drawIdx = 0;
+            RenderFrame(frames != null && drawIdx < frames.Length ? frames[drawIdx] : null, winX, winY, yarnMode, proc ? curClip : null, proc ? (localT / cur.Duration) : 0, ndir);
             lastIdx = idx;
             if (debugLog)
             {
@@ -3383,7 +3643,7 @@ internal class PetAppContext : ApplicationContext
         else if (audio != null && soundEnabled)
         {
             double loud = volMutedNow ? 0.25 : Clamp(volLevel01, 0.3, 1.0);
-            audio.PlayRandomMeow(loud, false);
+            audio.PlaySlot("meow", loud, 200);
         }
     }
 
@@ -3906,12 +4166,12 @@ internal class PetAppContext : ApplicationContext
                 { "1", "1", "", "apple_tab2_look.png", "", "1", "0" },
                 { "2", "0", "pawLeft", "apple_tab3_actions.png", "", "1", "0" },
                 { "3", "0", "bellyRub", "apple_tab4_funactions.png", "", "1", "0" },
-                { "4", "2", "", "apple_tab5_yarn.png", "", "1", "0" },
-                { "5", "3", "", "apple_tab6_drag.png", "", "1", "0" },
-                { "6", "4", "", "apple_tab7_bio_apple.png", "23.5", "1", "0" },
-                { "6", "4", "", "apple_tab7_bio_meal_apple.png", "12.5", "1", "0" },
-                { "6", "4", "", "classic_tab7_bio_night.png", "23.5", "0", "0" },
-                { "6", "4", "", "classic_tab7_bio_meal.png", "12.5", "0", "0" },
+                { "3", "2", "", "apple_tab4_yarn.png", "", "1", "0" },
+                { "3", "3", "", "apple_tab4b_drag.png", "", "1", "0" },
+                { "4", "4", "", "apple_tab5_bio_apple.png", "23.5", "1", "0" },
+                { "4", "4", "", "apple_tab5_bio_meal_apple.png", "12.5", "1", "0" },
+                { "4", "4", "", "classic_tab5_bio_night.png", "23.5", "0", "0" },
+                { "4", "4", "", "classic_tab5_bio_meal.png", "12.5", "0", "0" },
                 { "3", "0", "scratchFront", "classic_tab4_funactions.png", "", "0", "0" },
                 { "0", "1", "", "apple_preview_follow.png", "", "1", "0" },
                 { "0", "3", "", "apple_preview_drag.png", "", "1", "0" },
@@ -3919,7 +4179,7 @@ internal class PetAppContext : ApplicationContext
                 { "0", "0", "walk", "minwin_tab1_speed.png", "", "1", "1" },
                 { "1", "1", "", "minwin_tab2_look.png", "", "1", "1" },
                 { "3", "0", "scratchFront", "minwin_tab4_funactions.png", "", "1", "1" },
-                { "6", "4", "", "minwin_tab7_bio.png", "23.5", "1", "1" },
+                { "4", "4", "", "minwin_tab5_bio.png", "23.5", "1", "1" },
                 { "0", "0", "walk", "maxwin_tab1_speed.png", "", "1", "2" },
                 { "3", "0", "scratchFront", "maxwin_tab4_funactions.png", "", "1", "2" }
             };
@@ -3961,8 +4221,8 @@ internal class PetAppContext : ApplicationContext
 
             // GuideForm tests across chapters and sizes
             int guideChaptersOk = 0, guideOverlap = 0;
-            string[] guideShots = { "guide_ch0_basics.png", "guide_ch1_actions.png", "guide_ch4_portal.png", "guide_ch6_credit.png" };
-            int[] guideSecs = { 0, 1, 4, 6 };
+            string[] guideShots = { "guide_ch0_basics.png", "guide_ch1_actions.png", "guide_ch4_portal.png", "guide_ch6_studio.png", "guide_ch7_credit.png" };
+            int[] guideSecs = { 0, 1, 4, 6, 7 };
             win.Invoke(new Action(delegate
             {
                 GuideForm.ShowGuide(settingsFormRef, 0);
@@ -4037,17 +4297,17 @@ internal class PetAppContext : ApplicationContext
                     bool origPetSys = petSystemEnabled;
                     SetPetSystemEnabled(false);
                     settingsFormRef.TestSetOuterSize(defOW, defOH, false);
-                    settingsFormRef.TestSetView(6, 4, "idle");
+                    settingsFormRef.TestSetView(4, 4, "idle");
                     settingsFormRef.TestSetOuterSize(defOW, defOH, false);
                     settingsFormRef.Refresh();
                     petSysUiOk = settingsFormRef.TestPetMasterConsistent();
                     SetPetSystemEnabled(true);
-                    settingsFormRef.TestSetView(6, 4, "bellyRub");
+                    settingsFormRef.TestSetView(4, 4, "bellyRub");
                     System.Threading.Thread.Sleep(420);
                     Application.DoEvents();
                     CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_on.png"));
                     SetPetSystemEnabled(false);
-                    settingsFormRef.TestSetView(6, 4, "bellyRub");
+                    settingsFormRef.TestSetView(4, 4, "bellyRub");
                     System.Threading.Thread.Sleep(180);
                     Application.DoEvents();
 CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png"));
@@ -6061,14 +6321,14 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
             string[,] steps = {
                 { "0", "0", "walk", "tab1_speed.png", "", "1" },
                 { "1", "1", "", "tab2_look.png", "", "1" },
-                { "2", "2", "", "tab3_actions_yarn.png", "", "1" },
-                { "3", "0", "bellyRub", "tab4_fun_actions.png", "", "1" },
-                { "4", "2", "", "tab5_yarn.png", "", "1" },
-                { "5", "3", "", "tab6_drag.png", "", "1" },
-                { "6", "4", "", "tab7_bio_night.png", "23.5", "1" },
-                { "6", "4", "", "tab7_bio_meal.png", "12.5", "1" },
-                { "6", "4", "", "tab7_bio_classic_meal.png", "12.5", "0" },
-                { "6", "4", "", "tab7_bio_classic_night.png", "23.5", "0" }
+                { "2", "0", "pawLeft", "tab3_actions.png", "", "1" },
+                { "2", "0", "bellyRub", "tab4_fun_actions.png", "", "1" },
+                { "3", "2", "", "tab5_yarn.png", "", "1" },
+                { "3", "3", "", "tab6_drag.png", "", "1" },
+                { "4", "4", "", "tab7_bio_night.png", "23.5", "1" },
+                { "4", "4", "", "tab7_bio_meal.png", "12.5", "1" },
+                { "4", "4", "", "tab7_bio_classic_meal.png", "12.5", "0" },
+                { "4", "4", "", "tab7_bio_classic_night.png", "23.5", "0" }
             };
             for (int i = 0; i < steps.GetLength(0); i++)
             {
@@ -6399,6 +6659,163 @@ private IntPtr CallFakeMouseInner(uint msg, int x, int y)
         lastUlwErr = ok ? 0 : Marshal.GetLastWin32Error();
     }
 
+    // ==================== v2.0 自定义资产运行时控制 ====================
+    private string customOneShotClip = null;
+    private readonly Dictionary<string, bool> customHotkeyPrevDown = new Dictionary<string, bool>();
+    private readonly Dictionary<string, double> customHotkeyLastFireSec = new Dictionary<string, double>();
+    private double customTriggerPollAccum = 0;
+    private int customMiddleClicksPending = 0;
+    private int customDoubleCatPending = 0;
+    private int lastLeftClickTickMs = 0, lastLeftClickX = 0, lastLeftClickY = 0;
+    private static bool hotkeyCaptureActiveFlag = false;
+    internal static bool HotkeyCaptureActive { get { return hotkeyCaptureActiveFlag; } set { hotkeyCaptureActiveFlag = value; } }
+    internal bool allowHotkeyPollInSelfTest = false;
+    private int lastSeenImeLayout = 0;
+    private long lastHklChangedUtc = 0;
+
+    internal long LastHklChangedUtcTicks
+    {
+        get
+        {
+            try
+            {
+                int cur = (int)(InputLanguage.CurrentInputLanguage.Handle.ToInt64() & 0xFFFF);
+                if (lastSeenImeLayout == 0) lastSeenImeLayout = cur;
+                else if (cur != lastSeenImeLayout) { lastSeenImeLayout = cur; lastHklChangedUtc = DateTime.UtcNow.Ticks; }
+            }
+            catch { }
+            return lastHklChangedUtc;
+        }
+    }
+
+    internal bool CatVisiblePublic { get { return catVisible; } }
+    internal double TrickHoldSecondsPublic(string clip) { return TrickHoldSeconds(clip); }
+    internal Form MainWinForTest { get { return win; } }
+    internal SettingsForm SettingsFormForTest { get { return settingsFormRef; } }
+    internal void OpenSettingsForTest() { OpenSettingsPanel(); }
+
+    internal bool RequestPlayCustomAction(string actionId)
+    {
+        CustomActionItem a = CustomAssetStore.Instance.GetCustomAction(actionId);
+        if (a == null || !a.Enabled) return false;
+        string key = a.ClipKey;
+        if (!Clips.All.ContainsKey(key)) return false;
+        pendingDemoClip = key;
+        return true;
+    }
+
+    internal void PreviewSoundSlotPublic(string slotKey)
+    {
+        EnsureAudio();
+        if (audio != null) audio.PreviewSlot(slotKey);
+    }
+
+    internal void PreviewCustomActionSoundPublic(string actionId)
+    {
+        CustomActionItem a = CustomAssetStore.Instance.GetCustomAction(actionId);
+        if (a == null) return;
+        string slot = a.Mode == "override" ? "action_enter" : "action_enter";
+        if (!string.IsNullOrEmpty(a.SoundRel))
+        {
+            string fp = CustomAssetStore.Instance.AbsFromRel(a.SoundRel);
+            if (File.Exists(fp) && runSelfTestSeconds <= 0 && !portalMuteForTest)
+            {
+                CustomMci.PlayAsync(fp, 900, "preview_custom_act", 4);
+                return;
+            }
+        }
+        EnsureAudio();
+        if (audio != null) audio.PreviewSlot(slot);
+    }
+
+    private static bool KeyDownHeld(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+    private bool CheckComboHeld(int vk, int mods, out bool extraMod)
+    {
+        extraMod = false;
+        bool ctrl = KeyDownHeld(0x11), alt = KeyDownHeld(0x12), shift = KeyDownHeld(0x10);
+        bool win = KeyDownHeld(0x5B) || KeyDownHeld(0x5C);
+        bool needCtrl = (mods & 2) != 0, needAlt = (mods & 1) != 0, needShift = (mods & 4) != 0, needWin = (mods & 8) != 0;
+        if (needCtrl && !ctrl) return false;
+        if (needAlt && !alt) return false;
+        if (needShift && !shift) return false;
+        if (needWin && !win) return false;
+        if (!needCtrl && ctrl) extraMod = true;
+        if (!needAlt && alt) extraMod = true;
+        if (!needShift && shift) extraMod = true;
+        if (!needWin && win) extraMod = true;
+        return KeyDownHeld(vk);
+    }
+
+    private void PollCustomTriggers(double dt, double nowSecAbs)
+    {
+        if (runSelfTestSeconds > 0 && !allowHotkeyPollInSelfTest) return;
+        int midCount = System.Threading.Interlocked.Exchange(ref customMiddleClicksPending, 0);
+        int dblCount = System.Threading.Interlocked.Exchange(ref customDoubleCatPending, 0);
+        if (!catVisible || (portalFx != null && portalFx.Active)) return;
+
+        if (midCount > 0 || dblCount > 0)
+        {
+            try
+            {
+                foreach (CustomActionItem a in CustomAssetStore.Instance.GetCustomActions())
+                {
+                    if (!a.Enabled) continue;
+                    if (midCount > 0 && a.TriggerClick == "middle") { RequestPlayCustomAction(a.Id); break; }
+                }
+                foreach (CustomActionItem a in CustomAssetStore.Instance.GetCustomActions())
+                {
+                    if (!a.Enabled) continue;
+                    if (dblCount > 0 && a.TriggerClick == "doublecat") { RequestPlayCustomAction(a.Id); break; }
+                }
+            }
+            catch { }
+        }
+
+        customTriggerPollAccum += dt;
+        if (customTriggerPollAccum < 0.08) return;
+        customTriggerPollAccum = 0;
+        if (!catVisible || HotkeyCaptureActive) return;
+        if (settingsFormRef != null && !settingsFormRef.IsDisposed && settingsFormRef.Visible && settingsFormRef.WindowState != FormWindowState.Minimized)
+        {
+            // Panel open: still allow global hotkeys when user is not typing in a text box
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg != IntPtr.Zero && ((settingsFormRef != null && fg == settingsFormRef.Handle) || (win != null && fg == win.Handle))) return;
+        }
+
+        double nowSec = Environment.TickCount / 1000.0;
+        try
+        {
+            foreach (CustomActionItem a in CustomAssetStore.Instance.GetCustomActions())
+            {
+                if (!a.Enabled || a.Mode != "new" || a.TriggerHotkey == 0) continue;
+                int vk = a.TriggerHotkey & 0xFFFF;
+                int mods = (a.TriggerHotkey >> 16) & 0xFF;
+                bool extra;
+                bool down = CheckComboHeld(vk, mods, out extra);
+                bool prev = false; customHotkeyPrevDown.TryGetValue(a.Id, out prev);
+                if (down && !extra && !prev)
+                {
+                    double lastFire; customHotkeyLastFireSec.TryGetValue(a.Id, out lastFire);
+                    if (nowSec - lastFire >= 0.65)
+                    {
+                        customHotkeyLastFireSec[a.Id] = nowSec;
+                        RequestPlayCustomAction(a.Id);
+                    }
+                }
+                customHotkeyPrevDown[a.Id] = down && !extra;
+            }
+        }
+        catch { }
+    }
+
+    internal bool IsSelfTestRunning { get { return runSelfTestSeconds > 0; } }
+    internal string CurrentClipForTest { get { return curClip; } }
+    internal void RestoreCursorsForTest() { try { cursors.RestoreOriginal(); } catch { } }
+    internal string GetCoatForTest { get { return coat; } }
+    internal void SetCoatForTest(string c) { SetCoat(c); }
+    internal void StartNavSearchTestExternal(string dir) { ThreadPool.QueueUserWorkItem(delegate { V2SelfTests.RunNavSearchUiTest(this, dir); }); }
+
     public void Cleanup()
     {
         if (cleanedUp) return;
@@ -6463,8 +6880,28 @@ internal static class Program
             if (a.StartsWith("--orig-dir=")) origTestDirArg = a.Substring(11);
             if (a == "--debug") { dbg = true; if (selfTest <= 0) selfTest = 15; }
         }
+
+        string v2TestKind = null, v2TestDir = Path.Combine(Path.GetTempPath(), "CatCursorV2Tests_" + System.Diagnostics.Process.GetCurrentProcess().Id);
+        foreach (string a in args)
+        {
+            if (a == "--sqlite-test") v2TestKind = "sqlite";
+            else if (a == "--custom-cursor-test") v2TestKind = "cursor";
+            else if (a == "--custom-sound-test") v2TestKind = "sound";
+            else if (a == "--custom-asset-test") v2TestKind = "asset";
+            else if (a == "--nav-search-test") v2TestKind = "navsearch";
+            else if (a.StartsWith("--test-dir=")) v2TestDir = a.Substring("--test-dir=".Length);
+        }
+        if (v2TestKind != null && v2TestKind != "navsearch")
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            int rc = V2SelfTests.RunNonUiTest(v2TestKind, v2TestDir);
+            Environment.Exit(rc);
+            return;
+        }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (v2TestKind == "navsearch" && selfTest <= 0) selfTest = 300;
         if (dragTestDirArg != null || actionsTestDirArg != null || bioTestDirArg != null || portalTestDirArg != null || panelTestDirArg != null || origTestDirArg != null)
         {
             if (selfTest <= 0) selfTest = 120;
@@ -6478,6 +6915,7 @@ internal static class Program
         if (bioTestDirArg != null) ctx.StartBioTestExternal(bioTestDirArg);
         if (portalTestDirArg != null) ctx.StartPortalTestExternal(portalTestDirArg);
         if (panelTestDirArg != null) ctx.StartPanelTestExternal(panelTestDirArg);
+        if (v2TestKind == "navsearch") ctx.StartNavSearchTestExternal(v2TestDir);
         Application.Run(ctx);
     }
 }
