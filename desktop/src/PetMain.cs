@@ -185,6 +185,7 @@ internal class PetAppContext : ApplicationContext
     private double resumeHoldClock = 0;
     private bool testForceCtrlShift = false;
     private bool pendingExitYarn = false, swallowYarnLeftUp = false;
+    private bool hookLeftDownSeen = false; // tracks hook-observed DOWN/UP pairing to self-heal lost UP events
     private int dbgLDowns = 0;
     private int lastTypeMs = -100000, lastBtnMs = -100000;
     private double awayClock = 0, awayPlayTimer = 0;
@@ -373,20 +374,46 @@ internal class PetAppContext : ApplicationContext
         InitDib();
     }
 
+    private bool petSizeApplyPending = false;
+    private uint lastPetSizeRebuildMs = 0;
+
+    private void ApplyPetCanvasSizeDib()
+    {
+        if (petCanvasPx != winPx)
+        {
+            winPx = petCanvasPx;
+            RecreateDib();
+            Native.SetWindowPos(win.Handle, IntPtr.Zero, 0, 0, winPx, winPx, 0x0016 /* SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE */);
+        }
+    }
+
     internal void SetPetCanvasPx(int px)
     {
         if (px < 180) px = 180;
         if (px > 560) px = 560;
         petCanvasPx = px;
         s = petCanvasPx / CanvasSize;
-        if (px != winPx)
-        {
-            winPx = px;
-            RecreateDib();
-            Native.SetWindowPos(win.Handle, IntPtr.Zero, 0, 0, winPx, winPx, 0x0016 /* SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE */);
-        }
+        petSizeApplyPending = false;
+        ApplyPetCanvasSizeDib();
         SaveSettings();
         RefreshMenuChecks();
+    }
+
+    // Slider-drag friendly: updates scale immediately, throttles DIB/window resize to <=16Hz and defers disk save.
+    internal void SetPetCanvasPxDeferred(int px)
+    {
+        if (px < 180) px = 180;
+        if (px > 560) px = 560;
+        petCanvasPx = px;
+        s = petCanvasPx / CanvasSize;
+        if (petCanvasPx != winPx) petSizeApplyPending = true;
+        RequestSaveSettings();
+    }
+
+    internal void FlushPetCanvasSizeNow()
+    {
+        petSizeApplyPending = false;
+        ApplyPetCanvasSizeDib();
     }
 
     private void LoadSettings()
@@ -502,8 +529,38 @@ internal class PetAppContext : ApplicationContext
 
     private string InvD(double v) { return v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture); }
 
+    // Coalesce rapid settings writes (slider drags) into one disk write after 350ms idle; flushed on close/exit.
+    private System.Windows.Forms.Timer saveDebounceTimer = null;
+    private bool settingsDirty = false;
+
+    internal void RequestSaveSettings()
+    {
+        settingsDirty = true;
+        try
+        {
+            if (saveDebounceTimer == null)
+            {
+                saveDebounceTimer = new System.Windows.Forms.Timer();
+                saveDebounceTimer.Interval = 350;
+                saveDebounceTimer.Tick += delegate { FlushPendingSettings(); };
+            }
+            saveDebounceTimer.Stop();
+            saveDebounceTimer.Start();
+        }
+        catch { }
+    }
+
+    internal void FlushPendingSettings()
+    {
+        if (!settingsDirty) return;
+        settingsDirty = false;
+        try { if (saveDebounceTimer != null) saveDebounceTimer.Stop(); } catch { }
+        SaveSettings();
+    }
+
     internal void SaveSettings()
     {
+        settingsDirty = false;
         try
         {
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
@@ -591,7 +648,6 @@ internal class PetAppContext : ApplicationContext
         Color c = Color.White;
         try { c = ColorTranslator.FromHtml(dotColorHex); } catch { }
         cursors.SetStyle(c, dotSizeRatio, dotStyle == "paw", coat);
-        RefreshMenuChecks();
     }
 
     internal void SetDotStyle(string style)
@@ -1026,6 +1082,19 @@ internal class PetAppContext : ApplicationContext
             uint msg = (uint)wParam.ToInt64();
             if (msg == Native.WM_LBUTTONDOWN)
             {
+                if (hookLeftDownSeen)
+                {
+                    // Previous physical LEFT DOWN never saw a matching UP (event lost / swallowed externally).
+                    // Self-heal before handling this new click so stale swallow flags never lock the left button.
+                    hookLeftDownSeen = false;
+                    try { if (dragging) EndDrag(); } catch { }
+                    swallowDragLeftUp = false;
+                    swallowYarnLeftUp = false;
+                    swallowedLeftHeld = false;
+                    dragPending = false;
+                    yarnBallHeld = false;
+                }
+                hookLeftDownSeen = true;
                 dbgLDowns++;
                 hookDownSeen++;
                 int mx = Marshal.ReadInt32(lParam, 0), my = Marshal.ReadInt32(lParam, 4);
@@ -1078,19 +1147,24 @@ internal class PetAppContext : ApplicationContext
             }
             else if (msg == Native.WM_LBUTTONUP)
             {
+                hookLeftDownSeen = false;
                 swallowedLeftHeld = false; // always clear hold on real UP before any early return
                 hookUpSeen++;
-                if (swallowDragLeftUp)
+                // Snapshot and clear BOTH swallow flags up front: a single UP must clear all of them even when both were set.
+                bool hadSwallowDrag = swallowDragLeftUp;
+                bool hadSwallowYarn = swallowYarnLeftUp;
+                swallowDragLeftUp = false;
+                swallowYarnLeftUp = false;
+                if (hadSwallowDrag)
                 {
-                    swallowDragLeftUp = false;
                     leftDown = false;
                     if (dragging) EndDrag();
                     else if (dragPending) { dragPending = false; pendingHeadPat = true; }
+                    if (hadSwallowYarn) { if (yarnBallHeld && !yarnDragMoved && yarnMode) pendingExitYarn = true; yarnBallHeld = false; }
                     return (IntPtr)1;
                 }
-                if (swallowYarnLeftUp)
+                if (hadSwallowYarn)
                 {
-                    swallowYarnLeftUp = false;
                     leftDown = false;
                     if (yarnBallHeld && !yarnDragMoved && yarnMode) pendingExitYarn = true;
                     yarnBallHeld = false;
@@ -1380,6 +1454,13 @@ internal class PetAppContext : ApplicationContext
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadCursorFromFile(string lpFileName);
+    [DllImport("user32.dll")] private static extern IntPtr CopyImage(IntPtr hImage, uint type, int cxDesired, int cyDesired, uint flags);
+    private static IntPtr CopySharedCursor(IntPtr hShared)
+    {
+        // SetSystemCursor takes ownership and destroys hcur; never pass shared LoadCursor handles directly.
+        if (hShared == IntPtr.Zero) return IntPtr.Zero;
+        return CopyImage(hShared, 2 /* IMAGE_CURSOR */, 0, 0, 0);
+    }
     private static IntPtr LoadCursorFromFileSafe(string path)
     {
         try { if (File.Exists(path)) return LoadCursorFromFile(path); } catch { }
@@ -1419,12 +1500,12 @@ internal class PetAppContext : ApplicationContext
                 {
                     if (want == 2)
                     {
-                        IntPtr h = Native.LoadCursor(IntPtr.Zero, Native.IDC_SIZEALL);
+                        IntPtr h = CopySharedCursor(Native.LoadCursor(IntPtr.Zero, Native.IDC_SIZEALL));
                         if (h != IntPtr.Zero) Native.SetSystemCursor(h, Native.OCR_NORMAL);
                     }
                     else if (want == 1)
                     {
-                        IntPtr h = Native.LoadCursor(IntPtr.Zero, Native.IDC_HAND);
+                        IntPtr h = CopySharedCursor(Native.LoadCursor(IntPtr.Zero, Native.IDC_HAND));
                         if (h != IntPtr.Zero) Native.SetSystemCursor(h, Native.OCR_NORMAL);
                     }
                     else RestoreCursorModeNow();
@@ -1773,7 +1854,7 @@ internal class PetAppContext : ApplicationContext
         velX = 0; velY = 0; leapLiftPx = 0;
         walkStartTimer = 0; walkOffTimer = 0; runHoldTimer = 0;
         SetClip("leap"); clipClock = 0; idleClock = 0;
-        resumeHoldClock = 6.0;
+        resumeHoldClock = 0; // leap is gated by its own clip clock (breakByMove exempts leap), never hold follow after landing
         PreloadCurrentClipFrames();
         ShowBubble(isDemo ? "看我一跃！" : "喵！飞过去找你~", 1.5);
     }
@@ -2342,6 +2423,16 @@ internal class PetAppContext : ApplicationContext
             if (yarnDemoClock <= 0 && yarnDemoAutoExit && yarnMode && !yarnBallHeld) { yarnDemoAutoExit = false; ExitYarnMode(true); }
         }
 
+        if (petSizeApplyPending)
+        {
+            uint nowTickMs = (uint)Environment.TickCount;
+            if ((uint)(nowTickMs - lastPetSizeRebuildMs) >= 60u)
+            {
+                petSizeApplyPending = false;
+                lastPetSizeRebuildMs = nowTickMs;
+                ApplyPetCanvasSizeDib();
+            }
+        }
         if (resumeHoldClock > 0) resumeHoldClock = Math.Max(0, resumeHoldClock - dt);
         if (leapCooldown > 0) leapCooldown = Math.Max(0, leapCooldown - dt);
         if (leapSlowWalkTimer > 0) leapSlowWalkTimer = Math.Max(0, leapSlowWalkTimer - dt);
@@ -2772,16 +2863,18 @@ internal class PetAppContext : ApplicationContext
         else if (oneShot)
         {
             double scaledT = clipClock * def.Speed;
-            bool finished = (curClip == "leap") ? (clipClock >= def.Duration * 0.78) : (scaledT >= def.Duration);
+            // Leap feet touch down at u=0.60; keep only a ~0.1s landing cushion then resume normal follow immediately.
+            double leapFinishSec = def.Duration * 0.60 + 0.1;
+            bool finished = (curClip == "leap") ? (clipClock >= leapFinishSec) : (scaledT >= def.Duration);
             bool breakByMove = curClip != "leap" && !bioHoldInPlace && !bioEffectiveSleep && !yarnMode && resumeHoldClock <= 0 && !awayMode && !IsPaw(curClip) && curClip != "lieDown" && (!ActionFx.IsNewTrick(curClip) || distCursor > 280 * s) && (distCursor > 125 * s || speed > 1000 * s);
             if (finished || breakByMove)
             {
                 if (finished && curClip == "leap")
                 {
                     leapLiftPx = 0;
-                    leapSlowWalkTimer = 3.0; leapCooldown = 9.0;
+                    leapSlowWalkTimer = 0; leapCooldown = 9.0;
                     resumeHoldClock = 0; returnEaseClock = 0;
-                    SetClip("walk"); idleClock = 0; PreloadCurrentClipFrames();
+                    SetClip(distCursor > 34 * s ? "walk" : "idle"); idleClock = 0; PreloadCurrentClipFrames();
                 }
                 else if (finished && curClip == "wake" && trickYawnEnabled && !bioEffectiveSleep && !yarnMode && !awayMode)
                 {
@@ -4448,9 +4541,10 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
             win.Invoke(new Action(delegate { loafExitOk = (curClip != "loaf"); }));
             Log("LoafCheck enter=" + loafEnterOk + " loopPastCycle=" + loafLoopOk + " exitOnMove=" + loafExitOk);
 
-            // Leap trajectory physics & far-cursor probability trigger (prob=1) + slow walk recovery
+            // Leap trajectory physics & far-cursor probability trigger (prob=1) + ~0.1s fast follow recovery
             bool leapTrigOk = false, leapAirLiftOk = false, leapMovedHorizOk = false, leapLandedOk = false, leapSlowWalkOk = false, leapZeroProbOk = false;
-            double maxLiftSeen = 0, leapOriginX = 0, leapOriginY = 0, landDistTouchdown = 9999;
+            double maxLiftSeen = 0, leapOriginX = 0, leapOriginY = 0, landDistTouchdown = 9999, touchdownSecToRecover = -1;
+            DateTime leapTouchdownAt = DateTime.MinValue;
             Rectangle waL = Screen.PrimaryScreen.WorkingArea;
             DateTime leapT0 = DateTime.Now;
             win.Invoke(new Action(delegate
@@ -4478,14 +4572,20 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
                         airShotSaved = true;
                         try { canvas.Save(Path.Combine(dir, "live_leap_airborne.png"), ImageFormat.Png); } catch { }
                     }
-                    // Touchdown check right at end of landing cushion (u ~ 0.77, before walk switch at u=0.78)
-                    if (curClip == "leap" && uNow >= 0.70 && uNow < 0.78)
+                    // Feet touch down at u=0.60; sample touchdown accuracy during the ~0.1s cushion (u=0.60..0.66)
+                    if (curClip == "leap" && uNow >= 0.60 && uNow < 0.66)
                     {
                         double ddx = posX - leapLandX, ddy = posY - leapLandY;
                         double dd = Math.Sqrt(ddx * ddx + ddy * ddy);
                         if (dd < landDistTouchdown) landDistTouchdown = dd;
+                        if (leapTouchdownAt == DateTime.MinValue) leapTouchdownAt = DateTime.Now;
                     }
-                    if (leapSlowWalkTimer > 0 && curClip == "walk" && leapLiftPx == 0) leapSlowWalkOk = true;
+                    // Fast recovery check: once landed, cat must leave "leap" within ~0.45s with no slow-walk lock or resume hold
+                    if (leapTouchdownAt != DateTime.MinValue && touchdownSecToRecover < 0 && curClip != "leap" && leapLiftPx == 0)
+                    {
+                        touchdownSecToRecover = (DateTime.Now - leapTouchdownAt).TotalSeconds;
+                        if (touchdownSecToRecover <= 0.45 && leapSlowWalkTimer <= 0 && resumeHoldClock <= 0) leapSlowWalkOk = true;
+                    }
                 }));
             }
             win.Invoke(new Action(delegate
@@ -4617,10 +4717,10 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
                 && loafEnterOk && loafLoopOk && loafExitOk
                 && leapTrigOk && leapAirLiftOk && leapMovedHorizOk && leapLandedOk && leapSlowWalkOk && leapZeroProbOk
                 && scratchModeOk && postMealWashOk && wakeYawnOk && yarnPounceSyncOk && yarnBunnyKickSyncOk && persistOk;
-            Log(string.Format("ActionsSummary framesOk={0} allDirsOk={1} nativeFrameModeOk={2} allEntered={3} allExited={4} allRendered={5} persistOk={6} loaf={7}/{8}/{9} leap={10}/{11}/{12}/{13} slowWalk={14} zeroProb={15} scratchPool={16} postMealWash={17} wakeYawn={18} yarnPounce={19} yarnBunny={20} maxLift={21:F1} ALL_OK={22}",
+            Log(string.Format("ActionsSummary framesOk={0} allDirsOk={1} nativeFrameModeOk={2} allEntered={3} allExited={4} allRendered={5} persistOk={6} loaf={7}/{8}/{9} leap={10}/{11}/{12}/{13} fastRecover={14}({15:F2}s) zeroProb={16} scratchPool={17} postMealWash={18} wakeYawn={19} yarnPounce={20} yarnBunny={21} maxLift={22:F1} ALL_OK={23}",
                 framesOk, allDirsOk, nativeFrameModeOk, allEntered, allExited, allRendered, persistOk,
                 loafEnterOk, loafLoopOk, loafExitOk,
-                leapTrigOk, leapAirLiftOk, leapMovedHorizOk, leapLandedOk, leapSlowWalkOk, leapZeroProbOk,
+                leapTrigOk, leapAirLiftOk, leapMovedHorizOk, leapLandedOk, leapSlowWalkOk, touchdownSecToRecover, leapZeroProbOk,
                 scratchModeOk, postMealWashOk, wakeYawnOk, yarnPounceSyncOk, yarnBunnyKickSyncOk, maxLiftSeen, allOk));
             Environment.Exit(allOk ? 0 : 2);
         }
@@ -6256,6 +6356,8 @@ private IntPtr CallFakeMouseInner(uint msg, int x, int y)
         if (cleanedUp) return;
         cleanedUp = true;
         try { if (timer != null) timer.Stop(); } catch { }
+        try { FlushPendingSettings(); } catch { }
+        try { if (saveDebounceTimer != null) { saveDebounceTimer.Stop(); saveDebounceTimer.Dispose(); saveDebounceTimer = null; } } catch { }
         if (hookHandle != IntPtr.Zero) { Native.UnhookWindowsHookEx(hookHandle); hookHandle = IntPtr.Zero; }
         if (kbHookHandle != IntPtr.Zero) { Native.UnhookWindowsHookEx(kbHookHandle); kbHookHandle = IntPtr.Zero; }
         try { RestoreCursorModeNow(); } catch { }

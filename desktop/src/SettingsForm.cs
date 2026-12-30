@@ -289,12 +289,12 @@ internal class RoundButton : Button
     public bool ActiveStyle
     {
         get { return active; }
-        set { active = value; Invalidate(); }
+        set { if (active == value) return; active = value; Invalidate(); }
     }
     public bool PrimaryStyle
     {
         get { return primary; }
-        set { primary = value; Invalidate(); }
+        set { if (primary == value) return; primary = value; Invalidate(); }
     }
     public Color CustomBack
     {
@@ -831,8 +831,8 @@ internal class SettingsForm : Form
 
     private void AfterAnyChange()
     {
-        app.SaveSettings();
-        app.RefreshMenuChecks();
+        // Debounced single write after edits settle (menu checks refresh on tray menu Opening, not every tick)
+        app.RequestSaveSettings();
     }
 
     // ---------------- Card & Row Builders ----------------
@@ -1450,7 +1450,7 @@ internal class SettingsForm : Form
             for (int i = 0; i < 3; i++) skinCards[i].SetBounds(x + i * (cw + gap), y, cw, S(80));
             return S(80);
         });
-        AddSliderTo(c1, "petSize", "小猫大小", 200, 520, "px", 1, delegate(double v) { app.SetPetCanvasPx((int)v); }, "自由拖动滑块精细调节小猫显示尺寸");
+        AddSliderTo(c1, "petSize", "小猫大小", 200, 520, "px", 1, delegate(double v) { app.SetPetCanvasPxDeferred((int)v); }, "自由拖动滑块精细调节小猫显示尺寸");
         RoundButton p1 = MakeBtn("迷你 300", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(300); SetSliderAndLabel("petSize", 300, "px", 1); AfterAnyChange(); SyncPresetHighlights(); }, "300 px 小巧尺寸");
         RoundButton p2 = MakeBtn("推荐 380", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(380); SetSliderAndLabel("petSize", 380, "px", 1); AfterAnyChange(); SyncPresetHighlights(); }, "380 px 推荐尺寸");
         RoundButton p3 = MakeBtn("原版 460", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(460); SetSliderAndLabel("petSize", 460, "px", 1); AfterAnyChange(); SyncPresetHighlights(); }, "460 px 原版展示尺寸");
@@ -2473,6 +2473,7 @@ internal class SettingsForm : Form
     {
         base.OnResize(e);
         PerformFullRelayout();
+        UpdatePreviewTimerState();
     }
 
     protected override void OnSizeChanged(EventArgs e)
@@ -3490,8 +3491,30 @@ internal class SettingsForm : Form
         Refresh();
     }
 
+    private void UpdatePreviewTimerState()
+    {
+        if (pTimer == null) return;
+        bool shouldRun = this.Visible && WindowState != FormWindowState.Minimized;
+        if (shouldRun && !pTimer.Enabled)
+        {
+            lastPrevTick = DateTime.Now; // avoid dt spike after being paused while minimized/hidden
+            pTimer.Start();
+        }
+        else if (!shouldRun && pTimer.Enabled)
+        {
+            pTimer.Stop();
+        }
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        UpdatePreviewTimerState();
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        try { app.FlushPetCanvasSizeNow(); app.FlushPendingSettings(); } catch { }
         if (pTimer != null) { pTimer.Stop(); pTimer.Dispose(); pTimer = null; }
         foreach (Font ff in fontCache.Values) if (ff != null) ff.Dispose();
         fontCache.Clear();

@@ -70,6 +70,10 @@ internal class CursorManager
     public bool DotApplied = false;
     private Color dotFill = Color.White;
     private double dotRatio = 0.16;
+    private Color lastDotCurColor = Color.Empty;
+    private double lastDotCurRatio = -1.0;
+    private bool cachedPressDown = false;
+    private bool cursorAppliedOnce = false;
     private bool pawStyle = true;
     private string pawCoat = "black";
 
@@ -263,13 +267,23 @@ internal class CursorManager
 
     private void EnsureCurFiles()
     {
-        WriteDotCur(DotPath, dotFill);
-        WriteDotCur(PressPath, Color.FromArgb(0xE9, 0xB5, 0x3A));
+        bool dotDirty = lastDotCurColor != dotFill || Math.Abs(lastDotCurRatio - dotRatio) > 1e-6
+            || !File.Exists(DotPath) || !File.Exists(PressPath);
+        if (dotDirty)
+        {
+            WriteDotCur(DotPath, dotFill);
+            WriteDotCur(PressPath, Color.FromArgb(0xE9, 0xB5, 0x3A));
+            lastDotCurColor = dotFill;
+            lastDotCurRatio = dotRatio;
+        }
+        // Paw bitmaps use fixed coat palettes: write once on disk and never rewrite on slider ticks
         string[] coats = { "white", "black", "orange" };
         foreach (string c in coats)
         {
-            WritePawCur(Path.Combine(dir, "paw_" + c + ".cur"), false, c);
-            WritePawCur(Path.Combine(dir, "paw_" + c + "_press.cur"), true, c);
+            string pN = Path.Combine(dir, "paw_" + c + ".cur");
+            if (!File.Exists(pN)) WritePawCur(pN, false, c);
+            string pP = Path.Combine(dir, "paw_" + c + "_press.cur");
+            if (!File.Exists(pP)) WritePawCur(pP, true, c);
         }
     }
 
@@ -291,7 +305,7 @@ internal class CursorManager
         pawCoat = NormalizePawCoat(coatKey);
         UpdatePawPaths();
         EnsureCurFiles();
-        if (DotApplied) { ApplyDot(); SetPressState(false); }
+        if (DotApplied) { ApplyDot(); }
     }
 
     public string ReadOriginalArrow()
@@ -334,17 +348,28 @@ internal class CursorManager
             WriteArrowRegistry(activePath);
         }
         DotApplied = true;
-        SetPressState(false);
+        ForceSetPressState(false);
     }
 
     public void SetPressState(bool down)
     {
         if (!DotApplied) return;
+        if (cursorAppliedOnce && cachedPressDown == down) return; // dedupe repeated calls: no reload/broadcast
+        ForceSetPressState(down);
+    }
+
+    private void ForceSetPressState(bool down)
+    {
         try
         {
             string p = down ? ActivePressPath : ActiveCurPath;
             IntPtr h = Native.LoadCursorFromFile(p);
-            if (h != IntPtr.Zero) Native.SetSystemCursor(h, Native.OCR_NORMAL);
+            if (h != IntPtr.Zero)
+            {
+                Native.SetSystemCursor(h, Native.OCR_NORMAL);
+                cachedPressDown = down;
+                cursorAppliedOnce = true;
+            }
         }
         catch { }
     }
@@ -352,8 +377,15 @@ internal class CursorManager
     public void RestoreOriginal()
     {
         string orig = ReadOriginalArrow();
-        WriteArrowRegistry(orig);
+        string current = "";
+        using (RegistryKey k = Registry.CurrentUser.OpenSubKey("Control Panel\\Cursors", false))
+        {
+            if (k != null) current = (k.GetValue("Arrow", "") as string) ?? "";
+        }
+        if (!current.Equals(orig, StringComparison.OrdinalIgnoreCase)) WriteArrowRegistry(orig);
         DotApplied = false;
+        cursorAppliedOnce = false;
+        cachedPressDown = false;
         try
         {
             string p = orig.Length > 0 && File.Exists(orig) ? orig : @"C:\Windows\cursors\aero_arrow.cur";
