@@ -64,15 +64,19 @@ internal class CursorManager
     private readonly string dir;
     public readonly string DotPath;
     public readonly string PressPath;
-    public readonly string PawPath;
-    public readonly string PawPressPath;
+    public string PawPath;
+    public string PawPressPath;
     private readonly string backupFile;
     public bool DotApplied = false;
     private Color dotFill = Color.White;
     private double dotRatio = 0.16;
     private bool pawStyle = true;
+    private string pawCoat = "black";
 
     private static readonly Color PawBlack = Color.FromArgb(18, 18, 20);
+    private static readonly Color WhitePawNormal = Color.FromArgb(0xA8, 0xB0, 0xBE);
+    private static readonly Color OrangePawNormal = Color.FromArgb(0xEC, 0x8C, 0x34);
+    private static readonly Color OrangePawPress = Color.FromArgb(0xC4, 0x59, 0x10);
     private static readonly float[,] PawToeCenters = {
         { 12.8f, 19.6f }, { 20.3f, 16.8f }, { 27.7f, 16.8f }, { 35.2f, 19.6f }
     };
@@ -83,15 +87,28 @@ internal class CursorManager
         Directory.CreateDirectory(dir);
         DotPath = Path.Combine(dir, "white_dot.cur");
         PressPath = Path.Combine(dir, "white_dot_press.cur");
-        PawPath = Path.Combine(dir, "paw_black.cur");
-        PawPressPath = Path.Combine(dir, "paw_black_press.cur");
+        UpdatePawPaths();
         backupFile = Path.Combine(dir, "original_arrow.txt");
         EnsureCurFiles();
     }
 
     public bool IsPawStyle { get { return pawStyle; } }
+    public string PawCoat { get { return pawCoat; } }
     public string ActiveCurPath { get { return pawStyle ? PawPath : DotPath; } }
     private string ActivePressPath { get { return pawStyle ? PawPressPath : PressPath; } }
+
+    private static string NormalizePawCoat(string c)
+    {
+        if (c == "white") return "white";
+        if (c == "orange") return "orange";
+        return "black";
+    }
+
+    private void UpdatePawPaths()
+    {
+        PawPath = Path.Combine(dir, "paw_" + pawCoat + ".cur");
+        PawPressPath = Path.Combine(dir, "paw_" + pawCoat + "_press.cur");
+    }
 
     private void WriteDotCur(string path, Color fill)
     {
@@ -117,12 +134,15 @@ internal class CursorManager
         }
     }
 
-    // Pure black 4-toe paw print (4 main digital pads + metacarpal pad, no dewclaw).
-    // Normal state: solid black ink with a hairline white halo for dark backgrounds.
-    // Pressed state: inverted white heart with black inner stroke (plus thin outer white halo).
+    // 4-toe paw print (4 main digital pads + metacarpal pad, no dewclaw), color matched to the cat's coat.
+    // Single-layer solid bean fills + hairline white halo (clean at 32px, no hollow ring look):
+    // - black:  normal solid ink #121214, pressed inverted white heart with black inner stroke.
+    // - white:  normal silver-mist #A8B0BE (fur shadow tone, readable on white & dark), pressed solid ink #121214.
+    // - orange: normal warm orange #EC8C34 (sampled from orange sprite), pressed deeper orange #C45910.
     // Click hotspot sits at the pad center (24, 32) in the 48x48 reference grid.
-    private void WritePawCur(string path, bool press)
+    private void WritePawCur(string path, bool press, string coatKey)
     {
+        string ck = NormalizePawCoat(coatKey);
         int cs = Native.GetSystemMetrics(13);
         if (cs < 24) cs = 24;
         if (cs > 128) cs = 48;
@@ -145,7 +165,7 @@ internal class CursorManager
                         FillPawToes(g, wb, s, grow);
                     using (Pen wp = new Pen(Color.White, padHaloW * s)) { wp.LineJoin = LineJoin.Round; g.DrawPath(wp, pad); }
 
-                    if (press)
+                    if (press && ck == "black")
                     {
                         using (SolidBrush wb = new SolidBrush(Color.White))
                         {
@@ -157,7 +177,10 @@ internal class CursorManager
                     }
                     else
                     {
-                        using (SolidBrush bb = new SolidBrush(PawBlack))
+                        Color body = press
+                            ? (ck == "orange" ? OrangePawPress : PawBlack)
+                            : (ck == "white" ? WhitePawNormal : (ck == "orange" ? OrangePawNormal : PawBlack));
+                        using (SolidBrush bb = new SolidBrush(body))
                         {
                             FillPawToes(g, bb, s, 0f);
                             g.FillPath(bb, pad);
@@ -242,20 +265,31 @@ internal class CursorManager
     {
         WriteDotCur(DotPath, dotFill);
         WriteDotCur(PressPath, Color.FromArgb(0xE9, 0xB5, 0x3A));
-        WritePawCur(PawPath, false);
-        WritePawCur(PawPressPath, true);
+        string[] coats = { "white", "black", "orange" };
+        foreach (string c in coats)
+        {
+            WritePawCur(Path.Combine(dir, "paw_" + c + ".cur"), false, c);
+            WritePawCur(Path.Combine(dir, "paw_" + c + "_press.cur"), true, c);
+        }
     }
 
     public void SetStyle(Color dotColorValue, double ratio)
     {
-        SetStyle(dotColorValue, ratio, pawStyle);
+        SetStyle(dotColorValue, ratio, pawStyle, pawCoat);
     }
 
     public void SetStyle(Color dotColorValue, double ratio, bool usePaw)
     {
+        SetStyle(dotColorValue, ratio, usePaw, pawCoat);
+    }
+
+    public void SetStyle(Color dotColorValue, double ratio, bool usePaw, string coatKey)
+    {
         dotFill = dotColorValue;
         dotRatio = Math.Max(0.08, Math.Min(0.32, ratio));
         pawStyle = usePaw;
+        pawCoat = NormalizePawCoat(coatKey);
+        UpdatePawPaths();
         EnsureCurFiles();
         if (DotApplied) { ApplyDot(); SetPressState(false); }
     }

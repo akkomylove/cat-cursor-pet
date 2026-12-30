@@ -1469,10 +1469,10 @@ internal class SettingsForm : Form
         AddButtonsRowTo(c2, 36, bDemoPortal, bBark);
 
         CardModel c3 = NewCard("系统光标", 0);
-        AddToggleTo(c3, "dotEnabled", "替换系统光标", "用纯黑猫爪或经典小圆点替换系统默认箭头，退出或按 Ctrl+Alt+C 自动还原", false);
+        AddToggleTo(c3, "dotEnabled", "替换系统光标", "用猫爪或经典小圆点替换系统默认箭头，猫爪颜色自动跟随小猫毛色，退出或按 Ctrl+Alt+C 自动还原", false);
 
         Label lDsStyle = MakeLabel(c3.Card, "光标样式", SF(9f, FontStyle.Regular), UiStyle.InkSoft, 0, 0, 100, 32, ContentAlignment.MiddleLeft);
-        segDotStyle = new SegmentedControl(new string[] { "纯黑猫爪", "经典小圆点" });
+        segDotStyle = new SegmentedControl(new string[] { "猫爪光标", "经典小圆点" });
         segDotStyle.Font = SF(9f, FontStyle.Regular);
         segDotStyle.SelectedIndex = app.IsPawCursorStyle() ? 0 : 1;
         segDotStyle.SelectedIndexChanged += delegate
@@ -1485,8 +1485,8 @@ internal class SettingsForm : Form
             }
         };
         c3.Card.Controls.Add(segDotStyle);
-        tip.SetToolTip(lDsStyle, "纯黑猫爪：4 趾纯黑墨豆、按下反白；经典小圆点：可选颜色与大小的圆点光标");
-        tip.SetToolTip(segDotStyle, "纯黑猫爪：4 趾纯黑墨豆、按下反白；经典小圆点：可选颜色与大小的圆点光标");
+        tip.SetToolTip(lDsStyle, "猫爪光标：颜色跟随小猫（白猫银白、黑猫纯黑、橘猫暖橘），按下有变色反馈；经典小圆点：可选颜色与大小");
+        tip.SetToolTip(segDotStyle, "猫爪光标：颜色跟随小猫（白猫银白、黑猫纯黑、橘猫暖橘），按下有变色反馈；经典小圆点：可选颜色与大小");
         c3.Rows.Add(delegate(int x, int y, int w)
         {
             int segW = Math.Min(S(240), Math.Max(S(200), w / 2));
@@ -1501,7 +1501,7 @@ internal class SettingsForm : Form
             return S(60);
         });
 
-        Label lblDotNote = MakeLabel(c3.Card, "纯黑墨豆 · 按下反白", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 160, 26, ContentAlignment.MiddleLeft);
+        Label lblDotNote = MakeLabel(c3.Card, "颜色跟随小猫 · 换肤自动变色", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 26, ContentAlignment.MiddleLeft);
         Label lblSwTitle = MakeLabel(c3.Card, "圆点颜色", SF(9f, FontStyle.Regular), UiStyle.Ink, 0, 0, 100, 32, ContentAlignment.MiddleLeft);
         ColorSwatch[] sw = new ColorSwatch[swatchColors.Length];
         for (int i = 0; i < swatchColors.Length; i++)

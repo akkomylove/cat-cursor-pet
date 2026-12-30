@@ -159,7 +159,7 @@ internal class PetAppContext : ApplicationContext
 
     internal string dotColorHex = "#FFFFFF";
     internal double dotSizeRatio = 0.16;
-    internal string dotStyle = "paw"; // "paw" = 纯黑猫爪, "dot" = 经典小圆点
+    internal string dotStyle = "paw"; // "paw" = 猫爪（颜色跟随猫肤色）, "dot" = 经典小圆点
     internal SettingsForm settingsFormRef = null;
 
     // Yarn-ball play mode (circle gesture trigger; click on cat body exits)
@@ -590,7 +590,7 @@ internal class PetAppContext : ApplicationContext
     {
         Color c = Color.White;
         try { c = ColorTranslator.FromHtml(dotColorHex); } catch { }
-        cursors.SetStyle(c, dotSizeRatio, dotStyle == "paw");
+        cursors.SetStyle(c, dotSizeRatio, dotStyle == "paw", coat);
         RefreshMenuChecks();
     }
 
@@ -717,7 +717,7 @@ internal class PetAppContext : ApplicationContext
         itemVisible = new ToolStripMenuItem("显示小猫 (Ctrl+Alt+C)");
         itemVisible.Click += delegate { ToggleCat(); };
         menu.Items.Add(itemVisible);
-        itemDot = new ToolStripMenuItem(dotStyle == "paw" ? "纯黑猫爪系统光标" : "白色小圆点系统光标");
+        itemDot = new ToolStripMenuItem(dotStyle == "paw" ? "猫爪系统光标（随猫换色）" : "白色小圆点系统光标");
         itemDot.Click += delegate { ToggleDotCursor(); };
         menu.Items.Add(itemDot);
         itemAway = new ToolStripMenuItem("打字时躲到一边玩");
@@ -757,7 +757,7 @@ internal class PetAppContext : ApplicationContext
         for (int i = 0; i < coatItems.Length; i++) coatItems[i].Checked = coat == keys[i];
         itemVisible.Checked = catVisible;
         itemDot.Checked = dotEnabled;
-        itemDot.Text = (dotStyle == "paw") ? "纯黑猫爪系统光标" : "白色小圆点系统光标";
+        itemDot.Text = (dotStyle == "paw") ? "猫爪系统光标（随猫换色）" : "白色小圆点系统光标";
         if (itemAway != null) itemAway.Checked = awayEnabled;
         if (itemCircle != null) itemCircle.Checked = circleEnabled;
         if (itemYarnNow != null) itemYarnNow.Checked = yarnMode;
@@ -914,6 +914,7 @@ internal class PetAppContext : ApplicationContext
         coat = c;
         ClearFrameCache();
         if (tray != null) { tray.Icon.Dispose(); tray.Icon = MakeTrayIcon(); }
+        if (cursors != null && cursors.IsPawStyle) ApplyDotStyleToCursor();
         SaveSettings();
         RefreshMenuChecks();
         PreloadCurrentClipFrames();
