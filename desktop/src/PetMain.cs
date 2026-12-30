@@ -37,7 +37,10 @@ internal class PetAppContext : ApplicationContext
     private NotifyIcon tray;
     private ContextMenuStrip menu;
     private ToolStripMenuItem[] coatItems;
-    private ToolStripMenuItem itemVisible, itemDot, itemAuto, itemAway, itemCircle, itemYarnNow, itemSettings, itemFeedNow;
+    private ToolStripMenuItem itemVisible, itemDot, itemAuto, itemAway, itemCircle, itemYarnNow, itemSettings, itemFeedNow, itemGuide;
+    internal bool guideShown = false;
+    private bool firstRunGuidePending = false;
+    private int firstRunGuideAtMs = 0;
     internal bool awayEnabled = true, awayMode = false;
     internal bool circleEnabled = true;
 
@@ -325,6 +328,13 @@ internal class PetAppContext : ApplicationContext
         timer.Tick += OnTick;
         timer.Start();
 
+        // First normal launch only: open the built-in guide once after UI settles, never in self-test runs.
+        if (runSelfTestSeconds <= 0 && !yarnSelfTest && string.IsNullOrEmpty(settingsTestDir) && !guideShown && Environment.GetCommandLineArgs().Length <= 1)
+        {
+            firstRunGuidePending = true;
+            firstRunGuideAtMs = Environment.TickCount + 1200;
+        }
+
         if (yarnSelfTest)
         {
             ThreadPool.QueueUserWorkItem(delegate { RunYarnAutoTest(); });
@@ -513,6 +523,7 @@ internal class PetAppContext : ApplicationContext
                             case "dotStyle": dotStyle = (v == "dot" ? "dot" : "paw"); break;
                             case "dragEnabled": if (isB) dragEnabled = bv; break;
                             case "dragHintCursor": if (isB) dragHintCursor = bv; break;
+                            case "guideShown": guideShown = (v == "1" || (isB && bv)); break;
                             case "dragSwing": if (isD) dragSwingScale = Clamp(dv, 0.3, 2.0); break;
                             case "dragRelease": if (isI && iv >= 0 && iv <= 2) dragReleaseMode = iv; break;
                             case "dragHoldSec": if (isD) dragHoldSec = Clamp(dv, 0.5, 8.0); break;
@@ -638,6 +649,7 @@ internal class PetAppContext : ApplicationContext
             sb.Append("dragStayRadius=").Append(InvD(dragStayRadius)).Append('\n');
             sb.Append("portalEnabled=").Append(portalEnabled).Append('\n');
             sb.Append("portalSound=").Append(portalSoundEnabled).Append('\n');
+            sb.Append("guideShown=").Append(guideShown ? "1" : "0").Append('\n');
             File.WriteAllText(settingsFile, sb.ToString());
         }
         catch { }
@@ -731,6 +743,29 @@ internal class PetAppContext : ApplicationContext
         return AppIcon.Load();
     }
 
+    internal void OpenGuideFromTray()
+    {
+        try
+        {
+            GuideForm.ShowGuide(null, 0);
+            if (GuideForm.CurrentInstance != null && !GuideForm.CurrentInstance.IsDisposed)
+            {
+                GuideForm.CurrentInstance.TopMost = true;
+                GuideForm.CurrentInstance.Activate();
+                GuideForm.CurrentInstance.BringToFront();
+            }
+        }
+        catch { }
+    }
+
+    private void ShowOnboardingGuideOnce()
+    {
+        if (guideShown) return;
+        guideShown = true;
+        try { SaveSettings(); } catch { }
+        OpenGuideFromTray();
+    }
+
     private void BuildTray()
     {
         menu = new ContextMenuStrip();
@@ -739,6 +774,10 @@ internal class PetAppContext : ApplicationContext
         itemSettings.Font = new Font(menu.Font, FontStyle.Bold);
         itemSettings.Click += delegate { OpenSettingsPanel(); };
         menu.Items.Add(itemSettings);
+        itemGuide = new ToolStripMenuItem("新手玩法指南");
+        itemGuide.Font = new Font(menu.Font, FontStyle.Bold);
+        itemGuide.Click += delegate { OpenGuideFromTray(); };
+        menu.Items.Add(itemGuide);
         itemFeedNow = new ToolStripMenuItem("立即喂小猫一顿");
         itemFeedNow.Click += delegate { FeedPetPublic(); };
         menu.Items.Add(itemFeedNow);
@@ -2311,6 +2350,15 @@ internal class PetAppContext : ApplicationContext
     private void OnTick(object sender, EventArgs e)
     {
         int nowMs = Environment.TickCount;
+        if (firstRunGuidePending)
+        {
+            int diff = unchecked(nowMs - firstRunGuideAtMs);
+            if (diff >= 0)
+            {
+                firstRunGuidePending = false;
+                ShowOnboardingGuideOnce();
+            }
+        }
         double dt = (nowMs - lastTickMs) / 1000.0;
         lastTickMs = nowMs;
         if (dt <= 0 || dt > 0.1) dt = 0.016;
