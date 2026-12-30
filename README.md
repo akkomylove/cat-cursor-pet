@@ -319,13 +319,13 @@ cat-cursor-pet/
 │   ├── src/                     # C# 源码（17 个文件：Native / PetModels / PetMain / SettingsForm(.Search/.Studio) / GuideForm / CustomAssetStore / SqliteNative / AssetResolver / V2SelfTests 等）
 │   ├── sounds/                  # 原版动作音效与传送门衍生音效 WAV
 │   ├── frames/                  # 白/黑/橘猫各动作方向序列帧与毛线球贴图（版权归原作者，见 NOTICE）
-│   ├── 使用说明.txt              # v2.0.1 离线完整说明书
+│   ├── 使用说明.txt              # v2.0.2 离线完整说明书
 │   ├── 启动小猫光标.cmd
 │   ├── 恢复默认鼠标.cmd
 │   └── restore-cursor.ps1
 ├── installer_src/               # Installer.cs / Uninstall.cs / cat.ico / preview.png
 ├── docs/                        # CatCursor_Demo.mp4 完整演示、demo_preview.gif、screenshots/ 与动作设计标准文档
-├── VersionInfo.cs               # 三端统一版本信息（2.0.1）
+├── VersionInfo.cs               # 三端统一版本信息（2.0.2）
 ├── build.ps1                    # 一键构建脚本
 ├── CHANGELOG.md
 ├── LICENSE                      # MIT（仅适用于原创代码）

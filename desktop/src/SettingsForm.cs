@@ -1744,7 +1744,7 @@ internal partial class SettingsForm : Form
             return S(60);
         });
 
-        Label lblDotNote = MakeLabel(c3.Card, "颜色跟随小猫 · 换肤自动变色", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 26, ContentAlignment.MiddleLeft);
+        Label lblDotNote = MakeLabel(c3.Card, "颜色随小猫毛色变化", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 200, 26, ContentAlignment.MiddleLeft);
         NotePanel curCustomNote = new NotePanel("从工坊导入的 .cur / 图片光标 · 按下自动切换按下态");
         cmAttachNote(c3.Card, curCustomNote);
         cbCustomCursorPick = new ModernDropdown();

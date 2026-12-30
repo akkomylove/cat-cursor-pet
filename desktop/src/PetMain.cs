@@ -230,6 +230,25 @@ internal class PetAppContext : ApplicationContext
 
     private IntPtr hookHandle = IntPtr.Zero;
     private Native.LowLevelProc hookProc;
+    private readonly object hookSync = new object();
+    private readonly object hookHandleAssignLock = new object();
+    private readonly object hookThreadStartLock = new object();
+    private readonly ManualResetEventSlim hookThreadReady = new ManualResetEventSlim(false);
+    private Thread hookThread = null;
+    private volatile int hookThreadId = 0;
+    private const uint WM_APP_HOOK_REINSTALL = 0x8000u + 0x51u;
+    private int mouseHookMsgCount = 0;
+    private int lastWatchdogMouseMsgCount = 0;
+    private int lastWatchdogCursorX = -999999, lastWatchdogCursorY = -999999;
+    private bool lastWatchdogLeftPhys = false;
+    private int watchdogStaleCount = 0;
+    private int watchdogNextCheckMs = 0;
+    private int watchdogCooldownUntilMs = 0;
+    private volatile int hookSelfHealCount = 0;
+    private volatile int lastHookInstallOk = 0;
+    private string pendingHookReinstallReason = "auto";
+    private volatile bool pendingEndDragFromHook = false;
+    internal bool allowWatchdogInSelfTest = false;
     private int pendingPaw = 0;
     private bool leftDown = false, appliedLeftDown = false;
     private int runSelfTestSeconds = 0;
@@ -323,10 +342,7 @@ internal class PetAppContext : ApplicationContext
         if (!string.IsNullOrEmpty(keepModelAtBoot) && CustomAssetStore.Instance.GetModel(keepModelAtBoot) != null)
             SetActiveCustomModelPublic(keepModelAtBoot);
 
-        hookProc = new Native.LowLevelProc(LowLevelMouseCallback);
-        hookHandle = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, hookProc, Native.GetModuleHandle(null), 0);
-        kbHookProc = new Native.LowLevelProc(LowLevelKeyboardCallback);
-        kbHookHandle = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, kbHookProc, Native.GetModuleHandle(null), 0);
+        StartDedicatedHookThread();
 
         Application.ApplicationExit += delegate { Cleanup(); };
         AppDomain.CurrentDomain.ProcessExit += delegate { Cleanup(); };
@@ -959,6 +975,9 @@ internal class PetAppContext : ApplicationContext
         itemCircle = new ToolStripMenuItem("Ctrl+Shift+左键 放下毛线球");
         itemCircle.Click += delegate { circleEnabled = !circleEnabled; SaveSettings(); RefreshMenuChecks(); };
         menu.Items.Add(itemCircle);
+        ToolStripMenuItem itemFixHooks = new ToolStripMenuItem("修复鼠标交互（放球/点猫没反应时点此）");
+        itemFixHooks.Click += delegate { RequestHookReinstall("manual tray repair"); ShowBubble("鼠标交互已修复", 2.0); };
+        menu.Items.Add(itemFixHooks);
         itemYarnNow = new ToolStripMenuItem("在猫身边放毛线球 / 收回毛线球");
         itemYarnNow.Click += delegate
         {
@@ -1263,10 +1282,219 @@ internal class PetAppContext : ApplicationContext
         else Native.SetCursorPos((int)Math.Round(x), (int)Math.Round(y));
     }
 
+    private void StartDedicatedHookThread()
+    {
+        if (hookProc == null) hookProc = new Native.LowLevelProc(LowLevelMouseCallback);
+        if (kbHookProc == null) kbHookProc = new Native.LowLevelProc(LowLevelKeyboardCallback);
+        if (hookThread != null && hookThread.IsAlive && hookThreadId != 0)
+        {
+            RequestHookReinstall("ensure alive hook thread");
+            return;
+        }
+        try { hookThreadReady.Reset(); } catch { }
+        hookThread = new Thread(HookThreadMain);
+        hookThread.IsBackground = true;
+        hookThread.Name = "CatCursorHookPump";
+        try { hookThread.SetApartmentState(ApartmentState.MTA); } catch { }
+        hookThread.Start();
+        try { hookThreadReady.Wait(3000); } catch { }
+    }
+
+    private void HookThreadMain()
+    {
+        int tid = (int)Native.GetCurrentThreadId();
+        hookThreadId = tid;
+        lock (hookSync)
+        {
+            InstallHooksOnHookThreadNoLock();
+        }
+        hookThreadReady.Set();
+
+        Native.MSG msg;
+        while (!cleanedUp)
+        {
+            int r = Native.GetMessage(out msg, IntPtr.Zero, 0, 0);
+            if (r <= 0) break;
+            if (msg.message == WM_APP_HOOK_REINSTALL)
+            {
+                string reason = pendingHookReinstallReason;
+                if (string.IsNullOrEmpty(reason)) reason = "thread msg reinstall";
+                lock (hookSync)
+                {
+                    ReinstallHooksOnHookThreadNoLock(reason);
+                }
+                continue;
+            }
+            Native.TranslateMessage(ref msg);
+            Native.DispatchMessage(ref msg);
+        }
+        lock (hookSync) { UninstallHooksNoLock(); }
+        hookThreadId = 0;
+    }
+
+    private void InstallHooksOnHookThreadNoLock()
+    {
+        UninstallHooksNoLock();
+        IntPtr hMod = Native.GetModuleHandle(null);
+        IntPtr mh = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, hookProc, hMod, 0);
+        IntPtr kh = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, kbHookProc, hMod, 0);
+        lock (hookHandleAssignLock) { hookHandle = mh; kbHookHandle = kh; }
+        lastHookInstallOk = (mh != IntPtr.Zero && kh != IntPtr.Zero) ? 1 : 0;
+    }
+
+    private void UninstallHooksNoLock()
+    {
+        IntPtr mh, kh;
+        lock (hookHandleAssignLock)
+        {
+            mh = hookHandle; kh = kbHookHandle;
+            hookHandle = IntPtr.Zero; kbHookHandle = IntPtr.Zero;
+        }
+        if (mh != IntPtr.Zero) { try { Native.UnhookWindowsHookEx(mh); } catch { } }
+        if (kh != IntPtr.Zero) { try { Native.UnhookWindowsHookEx(kh); } catch { } }
+    }
+
+    private void ReinstallHooksOnHookThreadNoLock(string reason)
+    {
+        // Reset transient press/swallow flags so a hook reinstall never leaves the left button stuck.
+        hookLeftDownSeen = false;
+        leftDown = false;
+        swallowedLeftHeld = false;
+        swallowDragLeftUp = false;
+        swallowYarnLeftUp = false;
+        dragPending = false;
+        yarnBallHeld = false;
+        yarnDragMoved = false;
+        pendingPaw = 0;
+        InstallHooksOnHookThreadNoLock();
+        hookSelfHealCount++;
+        try
+        {
+            string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " | " + reason
+                + " | hookThreadId=" + Native.GetCurrentThreadId()
+                + " | ok=" + (lastHookInstallOk == 1 ? "1" : "0")
+                + " | healCount=" + hookSelfHealCount + "\r\n";
+            File.AppendAllText(Path.Combine(baseDir, "hook_selfheal.log"), line, new System.Text.UTF8Encoding(false));
+        }
+        catch { }
+        Log("Hook reinstall (" + reason + ") ok=" + (lastHookInstallOk == 1));
+    }
+
+    internal void RequestHookReinstall(string reason)
+    {
+        if (cleanedUp) return;
+        lock (hookThreadStartLock)
+        {
+            int tid = hookThreadId;
+            if (tid != 0 && hookThread != null && hookThread.IsAlive)
+            {
+                pendingHookReinstallReason = reason;
+                if (Native.PostThreadMessage((uint)tid, WM_APP_HOOK_REINSTALL, IntPtr.Zero, IntPtr.Zero))
+                    return;
+            }
+            // Hook thread died or its message queue is gone: start a fresh dedicated hook thread (installs idempotently).
+            StartDedicatedHookThread();
+        }
+    }
+
+    private void StopHookThreadAndUninstall()
+    {
+        lock (hookThreadStartLock)
+        {
+            Thread th = hookThread;
+            int tid = hookThreadId;
+            if (th != null && th.IsAlive && tid != 0)
+            {
+                Native.PostThreadMessage((uint)tid, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                try { th.Join(800); } catch { }
+            }
+            lock (hookSync) { UninstallHooksNoLock(); }
+            hookThreadId = 0;
+            hookThread = null;
+        }
+    }
+
+    internal void SimulateSystemDropMouseHookForTest()
+    {
+        IntPtr mh;
+        lock (hookHandleAssignLock) { mh = hookHandle; }
+        if (mh != IntPtr.Zero) { try { Native.UnhookWindowsHookEx(mh); } catch { } }
+        // Deliberately keep hookHandle non-zero and lastHookInstallOk == 1: real Windows silent hook removal
+        // never tells user-mode variables that the hook is gone.
+    }
+
+    internal int GetHookSelfHealCountForTest() { return hookSelfHealCount; }
+    internal int GetMouseHookMsgCountForTest() { return mouseHookMsgCount; }
+    internal int GetHookThreadIdForTest() { return hookThreadId; }
+
+    private void CheckMouseHookWatchdog()
+    {
+        if (cleanedUp || origAutoTestIsolate) return;
+        if (runSelfTestSeconds > 0 && !allowWatchdogInSelfTest) return;
+        int now = Environment.TickCount;
+        if (now < watchdogNextCheckMs) return;
+        watchdogNextCheckMs = now + 500;
+
+        Native.POINT cp; Native.GetCursorPos(out cp);
+        int curCount = mouseHookMsgCount;
+        bool leftPhys = (GetAsyncKeyState(1) & 0x8000) != 0;
+
+        if (now < watchdogCooldownUntilMs)
+        {
+            lastWatchdogMouseMsgCount = curCount;
+            lastWatchdogCursorX = cp.X; lastWatchdogCursorY = cp.Y;
+            lastWatchdogLeftPhys = leftPhys;
+            watchdogStaleCount = 0;
+            return;
+        }
+
+        int dx = cp.X - lastWatchdogCursorX, dy = cp.Y - lastWatchdogCursorY;
+        bool cursorMoved = (dx * (long)dx + dy * (long)dy) > 36L;
+        bool hookActive = curCount != lastWatchdogMouseMsgCount;
+
+        if (!hookActive && (cursorMoved || leftPhys != lastWatchdogLeftPhys)) watchdogStaleCount++;
+        else if (hookActive) watchdogStaleCount = 0;
+
+        lastWatchdogMouseMsgCount = curCount;
+        lastWatchdogCursorX = cp.X; lastWatchdogCursorY = cp.Y;
+        lastWatchdogLeftPhys = leftPhys;
+
+        // Condition A: cursor moved or physical left key changed, yet mouse hook callback never fired (>=1s streak).
+        // Condition B: hook handle became zero unexpectedly outside self-test.
+        bool handleUnexpectedlyZero = (hookHandle == IntPtr.Zero && lastHookInstallOk == 1 && runSelfTestSeconds <= 0);
+        // Never auto-reinstall while left button is held so a false positive can never interrupt a drag.
+        if (!leftPhys && !leftDown && (watchdogStaleCount >= 2 || (handleUnexpectedlyZero && curCount == lastWatchdogMouseMsgCount)))
+        {
+            string reason = !hookActive ? "watchdog: input active but mouse hook silent" : "watchdog: hook handle zero";
+            watchdogStaleCount = 0;
+            watchdogCooldownUntilMs = now + 15000;
+            RequestHookReinstall(reason);
+        }
+    }
+
+    private bool IsOnDedicatedHookThread()
+    {
+        int tid = hookThreadId;
+        return tid != 0 && Native.GetCurrentThreadId() == (uint)tid;
+    }
+
+    private void RequestEndDragFromHook()
+    {
+        if (!dragging) return;
+        if (IsOnDedicatedHookThread() && !inSyntheticHookCall) pendingEndDragFromHook = true;
+        else EndDrag();
+    }
+
     private bool IsYarnHotkeyHeld()
     {
         if (testForceCtrlShift) return true;
-        return ((GetAsyncKeyState(0x11) & 0x8000) != 0) && ((GetAsyncKeyState(0x10) & 0x8000) != 0);
+        bool ctrl = ((GetAsyncKeyState(0x11) & 0x8000) != 0)
+            || ((GetAsyncKeyState(0xA2) & 0x8000) != 0)
+            || ((GetAsyncKeyState(0xA3) & 0x8000) != 0);
+        bool shift = ((GetAsyncKeyState(0x10) & 0x8000) != 0)
+            || ((GetAsyncKeyState(0xA0) & 0x8000) != 0)
+            || ((GetAsyncKeyState(0xA1) & 0x8000) != 0);
+        return ctrl && shift;
     }
 
     private volatile bool origAutoTestIsolate = false;
@@ -1278,6 +1506,7 @@ internal class PetAppContext : ApplicationContext
     {
         if (nCode >= 0)
         {
+            System.Threading.Interlocked.Increment(ref mouseHookMsgCount);
             if (origAutoTestIsolate && !inSyntheticHookCall) return Native.CallNextHookEx(hookHandle, nCode, wParam, lParam);
             uint msg = (uint)wParam.ToInt64();
             if (msg == Native.WM_LBUTTONDOWN)
@@ -1287,7 +1516,7 @@ internal class PetAppContext : ApplicationContext
                     // Previous physical LEFT DOWN never saw a matching UP (event lost / swallowed externally).
                     // Self-heal before handling this new click so stale swallow flags never lock the left button.
                     hookLeftDownSeen = false;
-                    try { if (dragging) EndDrag(); } catch { }
+                    try { if (dragging) RequestEndDragFromHook(); } catch { }
                     swallowDragLeftUp = false;
                     swallowYarnLeftUp = false;
                     swallowedLeftHeld = false;
@@ -1366,7 +1595,7 @@ internal class PetAppContext : ApplicationContext
                 if (hadSwallowDrag)
                 {
                     leftDown = false;
-                    if (dragging) EndDrag();
+                    if (dragging) RequestEndDragFromHook();
                     else if (dragPending) { dragPending = false; pendingHeadPat = true; }
                     if (hadSwallowYarn) { if (yarnBallHeld && !yarnDragMoved && yarnMode) pendingExitYarn = true; yarnBallHeld = false; }
                     return (IntPtr)1;
@@ -2617,6 +2846,12 @@ internal class PetAppContext : ApplicationContext
             pendingExitYarn = false;
             if (yarnMode) ExitYarnMode(true);
         }
+        if (pendingEndDragFromHook)
+        {
+            pendingEndDragFromHook = false;
+            if (dragging) EndDrag();
+        }
+        CheckMouseHookWatchdog();
         if (pendingYarnPlace)
         {
             double px = pendingYarnPlaceX, py = pendingYarnPlaceY;
@@ -5396,6 +5631,64 @@ CaptureFormToFile(settingsFormRef, Path.Combine(dir, "apple_tab7_bio_pet_off.png
             }
             check("S4_CleanClickBallRecallsCat", exitedYarn);
 
+            // Step 5: Dedicated hook pump thread + silent hook-drop watchdog self-heal with REAL OS input
+            int uiTid = (int)UiCall(delegate { return (object)(int)Native.GetCurrentThreadId(); });
+            check("S5_HooksRunOnDedicatedPumpThread", hookThreadId > 0 && hookThreadId != uiTid);
+
+            UiCall(delegate { if (yarnMode) ExitYarnMode(false); return null; });
+            Thread.Sleep(200);
+            int healBefore = GetHookSelfHealCountForTest();
+            int msgCntBeforeDrop = GetMouseHookMsgCountForTest();
+
+            SimulateSystemDropMouseHookForTest();
+            int tx0 = wa1.Left + (int)(wa1.Width * 0.45), ty0 = wa1.Top + (int)(wa1.Height * 0.40);
+            Native.POINT cp5; Native.GetCursorPos(out cp5);
+            RealOsMoveSmooth(cp5.X, cp5.Y, tx0, ty0, 12, 12);
+            Thread.Sleep(80);
+
+            // 5a) Confirm left click is no longer intercepted (reproduces the reported symptom before healing)
+            RealOsKey(0x11, true); RealOsKey(0x10, true); Thread.Sleep(60);
+            RealOsMouseFlag(0x0002); Thread.Sleep(35); RealOsMouseFlag(0x0004); Thread.Sleep(40);
+            RealOsKey(0x10, false); RealOsKey(0x11, false); Thread.Sleep(500);
+            double[] stDrop = UiState();
+            check("S5_DroppedHookReproducesUninterruptedClick", stDrop[2] < 0.5);
+            lines.Add("S5_DropCheck msgCountBefore=" + msgCntBeforeDrop + " afterClick=" + GetMouseHookMsgCountForTest() + " yarnMode=" + stDrop[2]);
+
+            // 5b) Move mouse naturally like a user; watchdog should detect silent hook within ~1-2s and reinstall it.
+            DateTime tHealStart = DateTime.Now;
+            int phase = 0;
+            while ((DateTime.Now - tHealStart).TotalSeconds < 6.0)
+            {
+                RealOsMoveTo(tx0 + (phase % 2 == 0 ? 18 : -18), ty0 + (phase % 3 == 0 ? 14 : -14));
+                phase++;
+                Thread.Sleep(80);
+                if (GetHookSelfHealCountForTest() > healBefore && phase >= 30)
+                {
+                    Thread.Sleep(400); // allow posted reinstall to finish cleanly
+                    break;
+                }
+            }
+            int healAfter = GetHookSelfHealCountForTest();
+            check("S5_WatchdogAutoReinstalledDroppedHook", healAfter > healBefore && hookHandle != IntPtr.Zero);
+
+            // 5c) Real Ctrl+Shift+Left click must place the yarn ball again WITHOUT restarting the app.
+            int tx2 = tx0 + 60, ty2 = ty0 + 30;
+            RealOsMoveSmooth(tx0, ty0, tx2, ty2, 8, 12);
+            Thread.Sleep(80);
+            RealOsKey(0x11, true); RealOsKey(0x10, true); Thread.Sleep(80);
+            RealOsMouseFlag(0x0002); Thread.Sleep(45); RealOsMouseFlag(0x0004); Thread.Sleep(60);
+            RealOsKey(0x10, false); RealOsKey(0x11, false);
+            bool placedAfterHeal = false;
+            DateTime tPh = DateTime.Now;
+            while ((DateTime.Now - tPh).TotalSeconds < 5.0)
+            {
+                Thread.Sleep(100);
+                double[] stPh = UiState();
+                if (stPh[2] > 0.5) { placedAfterHeal = true; break; }
+            }
+            check("S5_CtrlShiftClickPlacesBallAgainAfterHeal", placedAfterHeal);
+            UiCall(delegate { if (yarnMode) ExitYarnMode(false); return null; });
+
             allOk = true;
             foreach (bool r in results) if (!r) allOk = false;
         }
@@ -6823,8 +7116,7 @@ private IntPtr CallFakeMouseInner(uint msg, int x, int y)
         try { if (timer != null) timer.Stop(); } catch { }
         try { FlushPendingSettings(); } catch { }
         try { if (saveDebounceTimer != null) { saveDebounceTimer.Stop(); saveDebounceTimer.Dispose(); saveDebounceTimer = null; } } catch { }
-        if (hookHandle != IntPtr.Zero) { Native.UnhookWindowsHookEx(hookHandle); hookHandle = IntPtr.Zero; }
-        if (kbHookHandle != IntPtr.Zero) { Native.UnhookWindowsHookEx(kbHookHandle); kbHookHandle = IntPtr.Zero; }
+        try { StopHookThreadAndUninstall(); } catch { }
         try { RestoreCursorModeNow(); } catch { }
         try { if (cursors != null && cursors.DotApplied) cursors.RestoreOriginal(); } catch { }
         try { ClearFrameCache(); } catch { }
