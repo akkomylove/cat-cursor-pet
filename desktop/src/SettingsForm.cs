@@ -2639,8 +2639,8 @@ internal partial class SettingsForm : Form
 
             int chH = S(36);
             int cy = (headerH - chH) / 2;
-            int guideW = S(90), demoW = S(84), segTotalW = S(224), gapR = S(8);
-            if (cw < S(960)) { guideW = S(86); demoW = S(80); segTotalW = S(204); gapR = S(7); }
+            int guideW = S(106), demoW = S(100), segTotalW = S(330), gapR = S(10);
+            if (cw < S(1060)) { guideW = S(94); demoW = S(88); segTotalW = S(276); gapR = S(8); }
 
             btnGuideTop.SetBounds(cw - outerM - guideW, cy, guideW, chH);
             btnGuideTop.Visible = true;
@@ -2650,34 +2650,29 @@ internal partial class SettingsForm : Form
             modeSeg.SetBounds(bDesktopActBtn.Left - gapR - segTotalW, cy, segTotalW, chH);
             modeSeg.Visible = true;
 
-            int ballD = S(40);
+            int ballD = S(44);
             if (ballMenuBtn != null)
             {
-                ballMenuBtn.SetBounds(S(16), (headerH - ballD) / 2, ballD, ballD);
+                ballMenuBtn.SetBounds(S(18), (headerH - ballD) / 2, ballD, ballD);
                 ballMenuBtn.Visible = true;
-                ballMenuBtn.BringToFront();
             }
 
-            int searchLeft;
-            bool showTitle = (cw >= S(1050));
-            lblHeaderTitle.Visible = showTitle;
-            if (showTitle)
-            {
-                lblHeaderTitle.Text = "设置";
-                lblHeaderTitle.SetBounds(ballMenuBtn.Right + S(12), cy, S(90), chH);
-                searchLeft = lblHeaderTitle.Right + S(14);
-            }
-            else searchLeft = ballMenuBtn.Right + S(12);
+            int titleX = ballMenuBtn != null ? ballMenuBtn.Right + S(12) : S(74);
+            lblHeaderTitle.Font = SF(14f, FontStyle.Bold);
+            lblHeaderTitle.Text = "Cat Cursor";
+            lblHeaderTitle.Visible = true;
+            lblHeaderTitle.SetBounds(titleX, cy, S(174), chH);
 
+            int searchLeft = lblHeaderTitle.Right + S(10);
             int searchRight = modeSeg.Left - S(12);
-            int maxSearchW = S(380);
-            int searchW = Math.Min(maxSearchW, Math.Max(S(180), searchRight - searchLeft));
+            int maxSearchW = S(280);
+            int searchW = Math.Min(maxSearchW, Math.Max(S(150), searchRight - searchLeft));
             if (searchBoxPanel != null)
             {
                 searchBoxPanel.Visible = true;
-                searchBoxPanel.SetBounds(searchLeft, cy, searchW, chH);
-                searchBoxPanel.BringToFront();
+                searchBoxPanel.SetBounds(searchLeft, (headerH - S(34)) / 2, searchW, S(34));
             }
+            if (ballMenuBtn != null) ballMenuBtn.BringToFront();
             if (searchDropPanel != null && searchDropPanel.Visible) PositionSearchDrop();
 
             // Slim bottom bar
@@ -2690,7 +2685,7 @@ internal partial class SettingsForm : Form
             int hintX = outerM;
             int hintW = Math.Max(100, btnReset.Left - S(16) - hintX);
             lblFooterHint.SetBounds(hintX, S(13), hintW, S(26));
-            lblFooterHint.Text = categoryIndex >= 0 ? "自动保存 · Ctrl+F 搜功能 · Ctrl+Shift+左键 放球" : "纯预览舞台 · 点左上毛线球返回设置 · 创意来自 Bitan Paul";
+            lblFooterHint.Text = categoryIndex >= 0 ? "改动即时生效并自动保存 · Ctrl+F 搜功能 ·「只看预览」收起调节项" : "点左上毛线球返回设置 · Ctrl+Shift+左键 放毛线球 · 创意来自 Bitan Paul";
 
             int contentY = headerH + S(6);
             int contentBottom = bottomBar.Top - S(6);
@@ -2711,14 +2706,14 @@ internal partial class SettingsForm : Form
             }
             else
             {
-                int navW = cw < S(1020) ? S(140) : S(166);
+                int navW = cw < S(1020) ? S(160) : S(186);
                 if (navRail != null)
                 {
                     navRail.Visible = true;
-                    navRail.SetBounds(outerM, contentY, navW, contentH);
+                    navRail.SetBounds(S(16), contentY, navW, contentH);
                     navRail.BringToFront();
                 }
-                contentX = outerM + navW + S(14);
+                contentX = S(16) + navW + S(12);
                 int mainW = Math.Max(240, cw - contentX - outerM);
                 int gapB = S(12);
                 int stageAreaH = Math.Max(S(195), Math.Min(S(235), (int)(contentH * 0.32)));

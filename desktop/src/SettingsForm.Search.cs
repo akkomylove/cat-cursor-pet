@@ -10,17 +10,16 @@ using System.Windows.Forms;
 internal sealed class CategoryNavRail : Panel
 {
     private static readonly string[] CatTitles = { "手感与互动", "外观与光标", "动作库", "玩具与拖拽", "电子宠物", "自定义工坊" };
-    private static readonly string[] CatSubs = { "速度 · 躲避", "毛色 · 光标", "动作 · 随机", "毛球 · 抓头", "喂食 · 作息", "导入 · 皮肤" };
-    private static readonly int[] CatGuideIdx = { 0, 4, 1, 2, 5, 6 };
 
     private int selected = 0;
-    private int hovered = -1;
+    private int hovered = -2; // -2 none, -1 preview button, >=0 category
     public event Action<int> ItemClicked;
+    public event Action PreviewClicked;
 
     public CategoryNavRail()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        BackColor = Color.FromArgb(245, 246, 248);
+        BackColor = GroundTheme.Ground;
         Cursor = Cursors.Hand;
     }
 
@@ -31,92 +30,103 @@ internal sealed class CategoryNavRail : Panel
         Invalidate();
     }
 
-    private int RowHeight { get { return Math.Max(48, Height / 11); } }
+    private Rectangle ItemRectFor(int i, out bool isPreviewBtn)
+    {
+        isPreviewBtn = (i < 0);
+        float sx = Math.Max(0.78f, Math.Min(1.15f, (float)Math.Max(60, Width) / 186f));
+        int targetX = 8;
+        int wNorm = Math.Max(96, (int)(152f * sx));
+        int wSel = Math.Max(114, (int)(172f * sx));
+        int startY = 10;
+        int pitch = 52;
+        int itemH = 40;
+        if (!isPreviewBtn)
+        {
+            bool sel = (selected == i);
+            return new Rectangle(targetX, startY + i * pitch, sel ? wSel : wNorm, itemH);
+        }
+        int py = startY + CatTitles.Length * pitch + 10;
+        int ph = 34;
+        return new Rectangle(targetX, py, wNorm, ph);
+    }
+
+    private int HitTest(Point pt)
+    {
+        for (int i = 0; i < CatTitles.Length; i++)
+        {
+            bool pb;
+            Rectangle r = ItemRectFor(i, out pb);
+            if (r.Contains(pt)) return i;
+        }
+        bool pbLast;
+        Rectangle rp = ItemRectFor(-1, out pbLast);
+        if (rp.Contains(pt)) return -1;
+        return -2;
+    }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        int rh = RowHeight, gap = 8;
-        int idx = -1;
-        for (int i = 0; i < CatTitles.Length; i++)
-        {
-            int top = 6 + i * (rh + gap);
-            if (e.Y >= top && e.Y < top + rh) { idx = i; break; }
-        }
-        if (idx != hovered) { hovered = idx; Invalidate(); }
+        int h = HitTest(e.Location);
+        if (h != hovered) { hovered = h; Invalidate(); }
         base.OnMouseMove(e);
     }
 
-    protected override void OnMouseLeave(EventArgs e) { hovered = -1; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseLeave(EventArgs e) { hovered = -2; Invalidate(); base.OnMouseLeave(e); }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
-        int rh = RowHeight, gap = 8;
-        for (int i = 0; i < CatTitles.Length; i++)
+        if (e.Button != MouseButtons.Left) { base.OnMouseClick(e); return; }
+        int hit = HitTest(e.Location);
+        if (hit >= 0)
         {
-            int top = 6 + i * (rh + gap);
-            if (e.Y >= top && e.Y < top + rh)
-            {
-                selected = i;
-                Invalidate();
-                if (ItemClicked != null) ItemClicked(i);
-                break;
-            }
+            selected = hit;
+            hovered = hit;
+            Invalidate();
+            if (ItemClicked != null) ItemClicked(hit);
+        }
+        else if (hit == -1)
+        {
+            if (PreviewClicked != null) PreviewClicked();
         }
         base.OnMouseClick(e);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        int w = ClientSize.Width;
-        using (SolidBrush bg = new SolidBrush(Color.FromArgb(245, 246, 248))) e.Graphics.FillRectangle(bg, ClientRectangle);
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (SolidBrush bg = new SolidBrush(GroundTheme.Ground)) g.FillRectangle(bg, ClientRectangle);
 
-        Font fTitle = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
-        Font fSub = new Font("Microsoft YaHei UI", 7.5f, FontStyle.Regular);
-        Font fBadge = new Font("Microsoft YaHei UI", 7.5f, FontStyle.Bold);
-        int rh = RowHeight, gap = 8;
-        for (int i = 0; i < CatTitles.Length; i++)
+        using (Font fNorm = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular))
+        using (Font fBold = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold))
+        using (Font fPrev = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular))
         {
-            int top = 6 + i * (rh + gap);
-            bool sel = (i == selected);
-            bool hov = (i == hovered);
-            Rectangle r = new Rectangle(2, top, Math.Max(20, w - 4), rh);
-            using (GraphicsPath gp = UiStyle.RoundPath(r, 10))
+            for (int i = 0; i < CatTitles.Length; i++)
             {
-                Color fill = sel ? Color.White : (hov ? Color.FromArgb(235, 237, 242) : Color.FromArgb(245, 246, 248));
-                using (SolidBrush b = new SolidBrush(fill)) e.Graphics.FillPath(b, gp);
-                if (sel)
+                bool pb;
+                Rectangle r = ItemRectFor(i, out pb);
+                bool sel = (i == selected);
+                bool hov = (hovered == i);
+                RectangleF rf = new RectangleF(r.X, r.Y, r.Width, r.Height);
+                using (GraphicsPath p = GdiPathHelper.RoundRect(rf, Math.Min(11f, r.Height * 0.34f)))
                 {
-                    using (Pen p = new Pen(Color.FromArgb(225, 225, 230), 1f)) e.Graphics.DrawPath(p, gp);
-                    Rectangle bar = new Rectangle(2, top + rh / 2 - 12, 4, 24);
-                    using (GraphicsPath bp = UiStyle.RoundPath(bar, 2))
-                    using (SolidBrush bb = new SolidBrush(UiStyle.Accent))
-                        e.Graphics.FillPath(bb, bp);
+                    Color fill = sel ? GroundTheme.Amber : (hov ? Color.White : GroundTheme.Paper);
+                    using (SolidBrush br = new SolidBrush(fill)) g.FillPath(br, p);
                 }
+                GdiPathHelper.CleanText(g, CatTitles[i], sel ? fBold : fNorm, sel ? GroundTheme.Ink : GroundTheme.Text, rf, true, true);
             }
 
-            int iconX = 16, iconY = top + (rh - 22) / 2;
-            Color accent = sel ? UiStyle.AccentText : (hov ? UiStyle.InkSoft : UiStyle.Muted);
-            using (SolidBrush ib = new SolidBrush(sel ? UiStyle.AccentSoft : Color.FromArgb(235, 237, 242)))
-                e.Graphics.FillEllipse(ib, iconX, iconY, 22, 22);
-            TextRenderer.DrawText(e.Graphics, (i + 1).ToString(), fBadge, new Rectangle(iconX, iconY, 22, 22), accent,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-
-            int tx = iconX + 30, tw = Math.Max(20, r.Right - tx - 8);
-            TextRenderer.DrawText(e.Graphics, CatTitles[i], fTitle, new Rectangle(tx, top + 6, tw, 24),
-                sel ? UiStyle.Ink : UiStyle.InkSoft, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-            TextRenderer.DrawText(e.Graphics, CatSubs[i], fSub, new Rectangle(tx, top + 27, tw, 22),
-                UiStyle.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            bool pbl;
+            Rectangle pr = ItemRectFor(-1, out pbl);
+            bool phov = (hovered == -1);
+            RectangleF prf = new RectangleF(pr.X, pr.Y, pr.Width, pr.Height);
+            using (GraphicsPath p = GdiPathHelper.RoundRect(prf, 11f))
+            {
+                Color fill = phov ? Color.FromArgb(236, 236, 232) : Color.FromArgb(224, 224, 221);
+                using (SolidBrush br = new SolidBrush(fill)) g.FillPath(br, p);
+            }
+            GdiPathHelper.CleanText(g, "只看预览", fPrev, GroundTheme.Text, prf, true, true);
         }
-
-        int tipY = 6 + CatTitles.Length * (rh + gap) + 6;
-        if (Height - tipY >= 76)
-        {
-            using (Pen p = new Pen(Color.FromArgb(226, 228, 234), 1f)) e.Graphics.DrawLine(p, 10, tipY, w - 10, tipY);
-            TextRenderer.DrawText(e.Graphics, "Ctrl+F 搜功能\r\n试试：躲 / 猫爪", fSub, new Rectangle(12, tipY + 8, Math.Max(20, w - 24), 54),
-                UiStyle.Muted, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-        }
-        fTitle.Dispose(); fSub.Dispose(); fBadge.Dispose();
         base.OnPaint(e);
     }
 }
@@ -132,7 +142,7 @@ internal sealed class SearchBoxHostPanel : Panel
     {
         InnerBox = box;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        BackColor = Color.FromArgb(245, 246, 248);
+        BackColor = GroundTheme.Ground;
         box.BorderStyle = BorderStyle.None;
         box.BackColor = Color.White;
         box.ForeColor = UiStyle.Ink;
@@ -158,24 +168,25 @@ internal sealed class SearchBoxHostPanel : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using (SolidBrush bg = new SolidBrush(Color.FromArgb(245, 246, 248))) e.Graphics.FillRectangle(bg, ClientRectangle);
+        Color bgCol = Parent != null ? Parent.BackColor : GroundTheme.Ground;
+        using (SolidBrush bg = new SolidBrush(bgCol)) e.Graphics.FillRectangle(bg, ClientRectangle);
         Rectangle r = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
-        using (GraphicsPath gp = UiStyle.RoundPath(r, 11))
-        using (SolidBrush b = new SolidBrush(Color.White))
+        using (GraphicsPath gp = GdiPathHelper.RoundRect(new RectangleF(r.X, r.Y, r.Width, r.Height), r.Height / 2f))
+        using (SolidBrush b = new SolidBrush(GroundTheme.Paper))
             e.Graphics.FillPath(b, gp);
-        using (GraphicsPath gp = UiStyle.RoundPath(r, 11))
-        using (Pen p = new Pen(InnerBox.Focused ? UiStyle.Accent : UiStyle.Line, InnerBox.Focused ? 1.6f : 1f))
+        using (GraphicsPath gp = GdiPathHelper.RoundRect(new RectangleF(r.X, r.Y, r.Width, r.Height), r.Height / 2f))
+        using (Pen p = new Pen(InnerBox.Focused ? GroundTheme.Amber : GroundTheme.Line, InnerBox.Focused ? 1.5f : 1f))
             e.Graphics.DrawPath(p, gp);
 
-        using (Pen p = new Pen(InnerBox.Focused ? UiStyle.AccentText : UiStyle.Muted, 1.8f))
+        using (Pen p = new Pen(InnerBox.Focused ? UiStyle.AccentText : GroundTheme.Muted, 1.7f))
         {
-            e.Graphics.DrawEllipse(p, 11, Height / 2 - 8, 11, 11);
-            e.Graphics.DrawLine(p, 20, Height / 2 + 1, 25, Height / 2 + 6);
+            e.Graphics.DrawEllipse(p, 13, Height / 2 - 8, 11, 11);
+            e.Graphics.DrawLine(p, 22, Height / 2 + 1, 27, Height / 2 + 6);
         }
 
         if (InnerBox.Text.Length == 0 && !InnerBox.Focused)
         {
-            TextRenderer.DrawText(e.Graphics, "搜索功能（Ctrl+F）", InnerBox.Font, new Rectangle(32, 0, Math.Max(20, Width - 50), Height), UiStyle.Muted,
+            TextRenderer.DrawText(e.Graphics, "搜功能（Ctrl+F）：猫爪 / 躲 / 老吴", InnerBox.Font, new Rectangle(34, 0, Math.Max(20, Width - 52), Height), GroundTheme.Muted,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
         if (InnerBox.Text.Length > 0)
@@ -400,6 +411,7 @@ internal partial class SettingsForm
     {
         navRail = new CategoryNavRail();
         navRail.ItemClicked += delegate(int idx) { OnRailItemClicked(idx); };
+        navRail.PreviewClicked += delegate { ToggleDirRail(); };
         Controls.Add(navRail);
 
         searchBox = new TextBox();
@@ -772,7 +784,10 @@ internal partial class SettingsForm
     // ---------------- Self-test hooks for navigation & search ----------------
     internal List<string> TestSearchText(string kw)
     {
-        RunSearch(kw);
+        if (searchBoxPanel != null && searchBoxPanel.InnerBox != null && searchBoxPanel.InnerBox.Text != kw)
+            searchBoxPanel.InnerBox.Text = kw;
+        else
+            RunSearch(kw);
         List<string> outp = new List<string>();
         foreach (SearchHit h in currentHits)
             outp.Add(h.Cm.PageTag + "/" + h.Cm.StudioSubIndex.ToString(CultureInfo.InvariantCulture) + "/" + h.Cm.Card.Title + "/" + h.Score.ToString(CultureInfo.InvariantCulture) + "/" + h.MatchSummary);
