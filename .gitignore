@@ -6,6 +6,7 @@ desktop/CatCursorPet.exe
 desktop/Uninstall.exe
 desktop/settings.txt
 desktop/cursors/
+desktop/custom_library/
 desktop/debug.log
 desktop/*.png
 installer_src/payload.zip

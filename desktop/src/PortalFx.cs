@@ -23,6 +23,7 @@ internal sealed class PortalFx
     internal bool PortalEnabled = true;
     internal bool PortalSoundEnabled = true;
     internal bool MuteSoundsForTest = false;
+    internal PetAudio AudioSink = null; // when set, plays slot sounds (respecting custom sound slots); MuteSoundsForTest still gates it
 
     internal const double TotalDuration = 4.55;
     internal const double CommitTime = 3.95;
@@ -133,7 +134,9 @@ internal sealed class PortalFx
     {
         if (flag) return;
         flag = true;
-        if (MuteSoundsForTest || !PortalSoundEnabled || ms == null) return;
+        if (MuteSoundsForTest || !PortalSoundEnabled) return;
+        if (AudioSink != null) { AudioSink.PlaySlot("portal_open", 1.0, 50); return; }
+        if (ms == null) return;
         try { ms.Position = 0; sndUi.Stream = ms; sndUi.Play(); } catch { }
     }
 
@@ -141,7 +144,9 @@ internal sealed class PortalFx
     {
         if (battlePlayed) return;
         battlePlayed = true;
-        if (MuteSoundsForTest || !PortalSoundEnabled || msBattle == null) return;
+        if (MuteSoundsForTest || !PortalSoundEnabled) return;
+        if (AudioSink != null) { AudioSink.PlaySlot("laowu_battle", 1.0, 100); return; }
+        if (msBattle == null) return;
         try { msBattle.Position = 0; sndBattle.Stream = msBattle; sndBattle.Play(); } catch { }
     }
 
@@ -149,7 +154,9 @@ internal sealed class PortalFx
     {
         if (closePlayed) return;
         closePlayed = true;
-        if (MuteSoundsForTest || !PortalSoundEnabled || msClose == null) return;
+        if (MuteSoundsForTest || !PortalSoundEnabled) return;
+        if (AudioSink != null) { AudioSink.PlaySlot("portal_close", 1.0, 50); return; }
+        if (msClose == null) return;
         try { msClose.Position = 0; sndClose.Stream = msClose; sndClose.Play(); } catch { }
     }
 
