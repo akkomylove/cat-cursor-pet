@@ -8,6 +8,7 @@ desktop/settings.txt
 desktop/cursors/
 desktop/custom_library/
 desktop/debug.log
+desktop/hook_selfheal.log
 desktop/*.png
 installer_src/payload.zip
 CatCursor_Setup.exe
