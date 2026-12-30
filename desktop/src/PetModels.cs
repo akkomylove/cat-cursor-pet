@@ -64,10 +64,18 @@ internal class CursorManager
     private readonly string dir;
     public readonly string DotPath;
     public readonly string PressPath;
+    public readonly string PawPath;
+    public readonly string PawPressPath;
     private readonly string backupFile;
     public bool DotApplied = false;
     private Color dotFill = Color.White;
     private double dotRatio = 0.16;
+    private bool pawStyle = true;
+
+    private static readonly Color PawBlack = Color.FromArgb(18, 18, 20);
+    private static readonly float[,] PawToeCenters = {
+        { 12.8f, 19.6f }, { 20.3f, 16.8f }, { 27.7f, 16.8f }, { 35.2f, 19.6f }
+    };
 
     public CursorManager(string baseDir)
     {
@@ -75,35 +83,132 @@ internal class CursorManager
         Directory.CreateDirectory(dir);
         DotPath = Path.Combine(dir, "white_dot.cur");
         PressPath = Path.Combine(dir, "white_dot_press.cur");
+        PawPath = Path.Combine(dir, "paw_black.cur");
+        PawPressPath = Path.Combine(dir, "paw_black_press.cur");
         backupFile = Path.Combine(dir, "original_arrow.txt");
         EnsureCurFiles();
     }
 
-    private void WriteCur(string path, Color fill)
+    public bool IsPawStyle { get { return pawStyle; } }
+    public string ActiveCurPath { get { return pawStyle ? PawPath : DotPath; } }
+    private string ActivePressPath { get { return pawStyle ? PawPressPath : PressPath; } }
+
+    private void WriteDotCur(string path, Color fill)
     {
         int cs = Native.GetSystemMetrics(13);
         if (cs < 24) cs = 24;
         if (cs > 128) cs = 32;
-        Bitmap bmp = new Bitmap(cs, cs, PixelFormat.Format32bppArgb);
-        using (Graphics g = Graphics.FromImage(bmp))
+        using (Bitmap bmp = new Bitmap(cs, cs, PixelFormat.Format32bppArgb))
         {
-            g.Clear(Color.Transparent);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            float d = (float)(cs * dotRatio);
-            float x = (cs - d) * 0.5f, y = (cs - d) * 0.5f;
-            using (Pen pen = new Pen(Color.FromArgb(125, 5, 5, 5), Math.Max(1.2f, cs * 0.032f)))
-            using (SolidBrush br = new SolidBrush(fill))
+            using (Graphics g = Graphics.FromImage(bmp))
             {
-                g.FillEllipse(br, x, y, d, d);
-                g.DrawEllipse(pen, x, y, d, d);
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float d = (float)(cs * dotRatio);
+                float x = (cs - d) * 0.5f, y = (cs - d) * 0.5f;
+                using (Pen pen = new Pen(Color.FromArgb(125, 5, 5, 5), Math.Max(1.2f, cs * 0.032f)))
+                using (SolidBrush br = new SolidBrush(fill))
+                {
+                    g.FillEllipse(br, x, y, d, d);
+                    g.DrawEllipse(pen, x, y, d, d);
+                }
             }
+            SaveCurBitmap(path, bmp, cs / 2, cs / 2);
         }
+    }
+
+    // Pure black 4-toe paw print (4 main digital pads + metacarpal pad, no dewclaw).
+    // Normal state: solid black ink with a hairline white halo for dark backgrounds.
+    // Pressed state: inverted white heart with black inner stroke (plus thin outer white halo).
+    // Click hotspot sits at the pad center (24, 32) in the 48x48 reference grid.
+    private void WritePawCur(string path, bool press)
+    {
+        int cs = Native.GetSystemMetrics(13);
+        if (cs < 24) cs = 24;
+        if (cs > 128) cs = 48;
+        int hotX = (int)Math.Round(cs * (24.0 / 48.0));
+        int hotY = (int)Math.Round(cs * (32.0 / 48.0));
+        using (Bitmap bmp = new Bitmap(cs, cs, PixelFormat.Format32bppArgb))
+        {
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                float s = cs / 48f;
+                float grow = 0.45f;
+                float padHaloW = 1.8f;
+
+                using (GraphicsPath pad = PawPadPath(s))
+                {
+                    using (SolidBrush wb = new SolidBrush(Color.White))
+                        FillPawToes(g, wb, s, grow);
+                    using (Pen wp = new Pen(Color.White, padHaloW * s)) { wp.LineJoin = LineJoin.Round; g.DrawPath(wp, pad); }
+
+                    if (press)
+                    {
+                        using (SolidBrush wb = new SolidBrush(Color.White))
+                        {
+                            FillPawToes(g, wb, s, 0f);
+                            g.FillPath(wb, pad);
+                        }
+                        using (Pen tp = new Pen(PawBlack, 1.4f * s)) { tp.Alignment = PenAlignment.Inset; tp.LineJoin = LineJoin.Round; StrokePawToes(g, tp, s); }
+                        using (Pen pp = new Pen(PawBlack, 2.0f * s)) { pp.Alignment = PenAlignment.Inset; pp.LineJoin = LineJoin.Round; g.DrawPath(pp, pad); }
+                    }
+                    else
+                    {
+                        using (SolidBrush bb = new SolidBrush(PawBlack))
+                        {
+                            FillPawToes(g, bb, s, 0f);
+                            g.FillPath(bb, pad);
+                        }
+                    }
+                }
+            }
+            SaveCurBitmap(path, bmp, hotX, hotY);
+        }
+    }
+
+    private static void FillPawToes(Graphics g, Brush b, float s, float grow)
+    {
+        float r = 2.95f + grow;
+        for (int i = 0; i < 4; i++)
+            g.FillEllipse(b, (PawToeCenters[i, 0] - r) * s, (PawToeCenters[i, 1] - r) * s, r * 2f * s, r * 2f * s);
+    }
+
+    private static void StrokePawToes(Graphics g, Pen p, float s)
+    {
+        float r = 2.95f;
+        for (int i = 0; i < 4; i++)
+            g.DrawEllipse(p, (PawToeCenters[i, 0] - r) * s, (PawToeCenters[i, 1] - r) * s, r * 2f * s, r * 2f * s);
+    }
+
+    private static PointF PPt(float s, float x, float y) { return new PointF(x * s, y * s); }
+
+    private static GraphicsPath PawPadPath(float s)
+    {
+        GraphicsPath p = new GraphicsPath();
+        PointF P0 = PPt(s, 24f, 24.4f), C1 = PPt(s, 29.2f, 23.8f), C2 = PPt(s, 35.4f, 26.8f), P1 = PPt(s, 35.4f, 32.0f);
+        PointF C3 = PPt(s, 35.4f, 37.2f), C4 = PPt(s, 30.6f, 40.4f), P2 = PPt(s, 24f, 40.4f);
+        PointF C5 = PPt(s, 17.4f, 40.4f), C6 = PPt(s, 12.6f, 37.2f), P3 = PPt(s, 12.6f, 32.0f);
+        PointF C7 = PPt(s, 12.6f, 26.8f), C8 = PPt(s, 18.8f, 23.8f);
+        p.StartFigure();
+        p.AddBezier(P0, C1, C2, P1);
+        p.AddBezier(P1, C3, C4, P2);
+        p.AddBezier(P2, C5, C6, P3);
+        p.AddBezier(P3, C7, C8, P0);
+        p.CloseFigure();
+        return p;
+    }
+
+    private void SaveCurBitmap(string path, Bitmap bmp, int hotX, int hotY)
+    {
+        int cs = bmp.Width;
         BitmapData bd = bmp.LockBits(new Rectangle(0, 0, cs, cs), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         int stride = bd.Stride;
         byte[] raw = new byte[stride * cs];
         Marshal.Copy(bd.Scan0, raw, 0, raw.Length);
         bmp.UnlockBits(bd);
-        bmp.Dispose();
 
         int maskRow = ((cs + 31) / 32) * 4;
         int xorBytes = cs * cs * 4;
@@ -115,7 +220,7 @@ internal class CursorManager
             bw.Write((byte)(cs >= 256 ? 0 : cs));
             bw.Write((byte)(cs >= 256 ? 0 : cs));
             bw.Write((byte)0); bw.Write((byte)0);
-            bw.Write((ushort)(cs / 2)); bw.Write((ushort)(cs / 2));
+            bw.Write((ushort)hotX); bw.Write((ushort)hotY);
             bw.Write((uint)imgBytes); bw.Write((uint)22);
             // BITMAPINFOHEADER
             bw.Write((uint)40); bw.Write(cs); bw.Write(cs * 2);
@@ -135,14 +240,22 @@ internal class CursorManager
 
     private void EnsureCurFiles()
     {
-        WriteCur(DotPath, dotFill);
-        WriteCur(PressPath, Color.FromArgb(0xE9, 0xB5, 0x3A));
+        WriteDotCur(DotPath, dotFill);
+        WriteDotCur(PressPath, Color.FromArgb(0xE9, 0xB5, 0x3A));
+        WritePawCur(PawPath, false);
+        WritePawCur(PawPressPath, true);
     }
 
     public void SetStyle(Color dotColorValue, double ratio)
     {
+        SetStyle(dotColorValue, ratio, pawStyle);
+    }
+
+    public void SetStyle(Color dotColorValue, double ratio, bool usePaw)
+    {
         dotFill = dotColorValue;
         dotRatio = Math.Max(0.08, Math.Min(0.32, ratio));
+        pawStyle = usePaw;
         EnsureCurFiles();
         if (DotApplied) { ApplyDot(); SetPressState(false); }
     }
@@ -168,12 +281,13 @@ internal class CursorManager
 
     public void ApplyDot()
     {
+        string activePath = ActiveCurPath;
         string current = "";
         using (RegistryKey k = Registry.CurrentUser.OpenSubKey("Control Panel\\Cursors", false))
         {
             if (k != null) current = (k.GetValue("Arrow", "") as string) ?? "";
         }
-        if (!current.Equals(DotPath, StringComparison.OrdinalIgnoreCase))
+        if (!current.Equals(activePath, StringComparison.OrdinalIgnoreCase))
         {
             if (!File.Exists(backupFile) && !current.StartsWith(dir, StringComparison.OrdinalIgnoreCase))
             {
@@ -183,7 +297,7 @@ internal class CursorManager
             {
                 File.WriteAllText(backupFile, @"C:\Windows\cursors\aero_arrow.cur", System.Text.Encoding.UTF8);
             }
-            WriteArrowRegistry(DotPath);
+            WriteArrowRegistry(activePath);
         }
         DotApplied = true;
         SetPressState(false);
@@ -194,7 +308,7 @@ internal class CursorManager
         if (!DotApplied) return;
         try
         {
-            string p = down ? PressPath : DotPath;
+            string p = down ? ActivePressPath : ActiveCurPath;
             IntPtr h = Native.LoadCursorFromFile(p);
             if (h != IntPtr.Zero) Native.SetSystemCursor(h, Native.OCR_NORMAL);
         }

@@ -687,6 +687,12 @@ internal class SettingsForm : Form
         Color.FromArgb(92,203,154), Color.FromArgb(90,169,230), Color.FromArgb(43,43,46)
     };
     private SegmentedControl segScratchMode;
+    private SegmentedControl segDotStyle;
+    private RoundButton[] speedPresetBtns;
+    private RoundButton[] sizePresetBtns;
+    private bool lastDotSwatchVisible = true;
+    private static readonly double[,] SpeedPresetVals = { { 560, 0.75, 1.7 }, { 1100, 1.0, 1.0 }, { 1750, 1.35, 0.75 } };
+    private static readonly int[] SizePresetVals = { 300, 380, 460 };
 
     public SettingsForm(PetAppContext appCtx)
     {
@@ -971,7 +977,7 @@ internal class SettingsForm : Form
             int sv = s.Value;
             double dv = sv / div;
             sg.Val.Text = (key == "bioSimHour" || key == "bioWakeHour" || key == "bioSleepHour") ? BioPet.FormatHour(dv) : FormatVal(dv, unit);
-            if (!syncing) { apply(dv); AfterAnyChange(); }
+            if (!syncing) { apply(dv); AfterAnyChange(); SyncPresetHighlights(); }
         };
         if (!string.IsNullOrEmpty(tipText))
         {
@@ -1356,18 +1362,19 @@ internal class SettingsForm : Form
     private void BuildSpeedPage(PageModel pm)
     {
         CardModel c1 = NewCard("跟手手感", 0);
-        double[,] vals = { { 560, 0.75, 1.7 }, { 1100, 1.0, 1.0 }, { 1750, 1.35, 0.75 } };
+        double[,] vals = SpeedPresetVals;
         string[] pNames = { "慢速优雅", "默认手感", "疾风灵敏" };
         RoundButton[] pBtns = new RoundButton[3];
         for (int i = 0; i < 3; i++)
         {
             int k = i;
-            pBtns[i] = MakeBtn(pNames[i], i == 1, UiStyle.AccentSoft, false, delegate
+            pBtns[i] = MakeBtn(pNames[i], false, UiStyle.AccentSoft, false, delegate
             {
                 app.maxSpeedBase = vals[k, 0]; app.followGainScale = vals[k, 1]; app.smoothTauScale = vals[k, 2];
-                AfterAnyChange(); RefreshPresetSlidersUI();
-            }, "一键应用手感预设");
+                AfterAnyChange(); RefreshPresetSlidersUI(); SyncPresetHighlights();
+            }, "一键应用手感预设（选中项黑底高亮；手动调滑块偏离预设后自动取消高亮）");
         }
+        speedPresetBtns = pBtns;
         AddButtonsRowTo(c1, 34, pBtns);
         AddSliderTo(c1, "maxSpeed", "最大速度", 200, 2400, "px/s", 1, delegate(double v) { app.maxSpeedBase = v; }, "追赶鼠标的最高速度上限：调低更从容，调高更敏捷");
         AddSliderTo(c1, "gainScale", "跟手灵敏度", 30, 250, "×", 100, delegate(double v) { app.followGainScale = v; }, "反应快慢：数值越大越紧贴鼠标，越小越松弛");
@@ -1387,6 +1394,30 @@ internal class SettingsForm : Form
         SetSliderAndLabel("maxSpeed", (int)app.maxSpeedBase, "px/s", 1);
         SetSliderAndLabel("gainScale", (int)Math.Round(app.followGainScale * 100), "×", 100);
         SetSliderAndLabel("smoothTau", (int)Math.Round(app.smoothTauScale * 100), "×", 100);
+    }
+
+    private void SyncPresetHighlights()
+    {
+        if (speedPresetBtns != null)
+        {
+            int match = -1;
+            for (int i = 0; i < SpeedPresetVals.GetLength(0); i++)
+            {
+                if (Math.Abs(app.maxSpeedBase - SpeedPresetVals[i, 0]) < 0.51 &&
+                    Math.Abs(app.followGainScale - SpeedPresetVals[i, 1]) < 0.005 &&
+                    Math.Abs(app.smoothTauScale - SpeedPresetVals[i, 2]) < 0.005)
+                {
+                    match = i; break;
+                }
+            }
+            for (int i = 0; i < speedPresetBtns.Length; i++)
+                if (speedPresetBtns[i] != null) speedPresetBtns[i].PrimaryStyle = (i == match);
+        }
+        if (sizePresetBtns != null)
+        {
+            for (int i = 0; i < sizePresetBtns.Length; i++)
+                if (sizePresetBtns[i] != null) sizePresetBtns[i].PrimaryStyle = (app.petCanvasPx == SizePresetVals[i]);
+        }
     }
 
     private void BuildLookPage(PageModel pm)
@@ -1420,9 +1451,10 @@ internal class SettingsForm : Form
             return S(80);
         });
         AddSliderTo(c1, "petSize", "小猫大小", 200, 520, "px", 1, delegate(double v) { app.SetPetCanvasPx((int)v); }, "自由拖动滑块精细调节小猫显示尺寸");
-        RoundButton p1 = MakeBtn("迷你 300", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(300); SetSliderAndLabel("petSize", 300, "px", 1); AfterAnyChange(); }, "300 px 小巧尺寸");
-        RoundButton p2 = MakeBtn("推荐 380", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(380); SetSliderAndLabel("petSize", 380, "px", 1); AfterAnyChange(); }, "380 px 推荐尺寸");
-        RoundButton p3 = MakeBtn("原版 460", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(460); SetSliderAndLabel("petSize", 460, "px", 1); AfterAnyChange(); }, "460 px 原版展示尺寸");
+        RoundButton p1 = MakeBtn("迷你 300", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(300); SetSliderAndLabel("petSize", 300, "px", 1); AfterAnyChange(); SyncPresetHighlights(); }, "300 px 小巧尺寸");
+        RoundButton p2 = MakeBtn("推荐 380", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(380); SetSliderAndLabel("petSize", 380, "px", 1); AfterAnyChange(); SyncPresetHighlights(); }, "380 px 推荐尺寸");
+        RoundButton p3 = MakeBtn("原版 460", false, UiStyle.TonalBg, false, delegate { app.SetPetCanvasPx(460); SetSliderAndLabel("petSize", 460, "px", 1); AfterAnyChange(); SyncPresetHighlights(); }, "460 px 原版展示尺寸");
+        sizePresetBtns = new RoundButton[] { p1, p2, p3 };
         AddButtonsRowTo(c1, 34, p1, p2, p3);
 
         CardModel c2 = NewCard("传送门换肤彩蛋", 4);
@@ -1436,8 +1468,41 @@ internal class SettingsForm : Form
         RoundButton bBark = MakeBtn("试听老吴", false, UiStyle.TonalBg, false, delegate { app.PlayLaowuPreviewPublic(); }, "单独试听一声素材猫叫（不影响桌面小猫）");
         AddButtonsRowTo(c2, 36, bDemoPortal, bBark);
 
-        CardModel c3 = NewCard("小圆点光标", 0);
-        AddToggleTo(c3, "dotEnabled", "小圆点光标", "用柔和的小白圆点替换系统默认箭头，退出自动还原", false);
+        CardModel c3 = NewCard("系统光标", 0);
+        AddToggleTo(c3, "dotEnabled", "替换系统光标", "用纯黑猫爪或经典小圆点替换系统默认箭头，退出或按 Ctrl+Alt+C 自动还原", false);
+
+        Label lDsStyle = MakeLabel(c3.Card, "光标样式", SF(9f, FontStyle.Regular), UiStyle.InkSoft, 0, 0, 100, 32, ContentAlignment.MiddleLeft);
+        segDotStyle = new SegmentedControl(new string[] { "纯黑猫爪", "经典小圆点" });
+        segDotStyle.Font = SF(9f, FontStyle.Regular);
+        segDotStyle.SelectedIndex = app.IsPawCursorStyle() ? 0 : 1;
+        segDotStyle.SelectedIndexChanged += delegate
+        {
+            if (!syncing)
+            {
+                app.SetDotStyle(segDotStyle.SelectedIndex == 0 ? "paw" : "dot");
+                AfterAnyChange();
+                RefreshControlsLight();
+            }
+        };
+        c3.Card.Controls.Add(segDotStyle);
+        tip.SetToolTip(lDsStyle, "纯黑猫爪：4 趾纯黑墨豆、按下反白；经典小圆点：可选颜色与大小的圆点光标");
+        tip.SetToolTip(segDotStyle, "纯黑猫爪：4 趾纯黑墨豆、按下反白；经典小圆点：可选颜色与大小的圆点光标");
+        c3.Rows.Add(delegate(int x, int y, int w)
+        {
+            int segW = Math.Min(S(240), Math.Max(S(200), w / 2));
+            if (w - segW - S(14) >= S(80))
+            {
+                lDsStyle.SetBounds(x, y, w - segW - S(14), S(32));
+                segDotStyle.SetBounds(x + w - segW, y, segW, S(32));
+                return S(32);
+            }
+            lDsStyle.SetBounds(x, y, w, S(26));
+            segDotStyle.SetBounds(x, y + S(28), Math.Min(w, S(250)), S(32));
+            return S(60);
+        });
+
+        Label lblDotNote = MakeLabel(c3.Card, "纯黑墨豆 · 按下反白", SF(8.5f, FontStyle.Regular), UiStyle.Muted, 0, 0, 160, 26, ContentAlignment.MiddleLeft);
+        Label lblSwTitle = MakeLabel(c3.Card, "圆点颜色", SF(9f, FontStyle.Regular), UiStyle.Ink, 0, 0, 100, 32, ContentAlignment.MiddleLeft);
         ColorSwatch[] sw = new ColorSwatch[swatchColors.Length];
         for (int i = 0; i < swatchColors.Length; i++)
         {
@@ -1468,36 +1533,10 @@ internal class SettingsForm : Form
             }
         }, "任选小圆点光标的颜色");
         c3.Card.Controls.Add(bCustom);
-        c3.Rows.Add(delegate(int x, int y, int w)
-        {
-            int d = 28, gap = 12, customW = 88;
-            int totalNeed = 6 * (d + gap) - gap + 12 + customW;
-            if (w >= totalNeed)
-            {
-                int rowStart = x + w - totalNeed;
-                for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(rowStart + i * (d + gap), y + 2, d, d);
-                bCustom.SetBounds(rowStart + 6 * (d + gap) - gap + 12, y, customW, 32);
-                return 34;
-            }
-            for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(x + i * (d + gap), y + 2, d, d);
-            bCustom.SetBounds(x, y + 34, customW, 32);
-            return 68;
-        });
+
         NiceSlider ds = new NiceSlider();
         ds.Minimum = 10; ds.Maximum = 28;
-        cmRegisterDotSize(c3, ds);
-
-        CardModel c4 = NewCard("桌面显示", 0);
-        AddTogglePairTo(c4, "catVisible", "桌面显示小猫", "临时隐藏桌面上的小猫，托盘可恢复", "autoStart", "开机自启", "登录 Windows 后自动启动小猫");
-    
-        AddFull(pm, c1);
-        AddPair(pm, c3, c2);
-        AddFull(pm, c4);
-    }
-
-    private void cmRegisterDotSize(CardModel c3, NiceSlider ds)
-    {
-        Label lbl = MakeLabel(c3.Card, "圆点大小", SF(9f, FontStyle.Regular), UiStyle.Ink, 0, 0, 100, 26, ContentAlignment.MiddleLeft);
+        Label lblDs = MakeLabel(c3.Card, "圆点大小", SF(9f, FontStyle.Regular), UiStyle.Ink, 0, 0, 100, 26, ContentAlignment.MiddleLeft);
         Label vds = MakeLabel(c3.Card, "", SF(8.5f, FontStyle.Bold), UiStyle.AccentText, 0, 0, 120, 26, ContentAlignment.MiddleRight);
         c3.Card.Controls.Add(ds);
         sliders["dotSize"] = ds;
@@ -1508,15 +1547,71 @@ internal class SettingsForm : Form
             vds.Text = "基准比例 " + r.ToString("0.00");
             if (!syncing) { app.dotSizeRatio = r; app.ApplyDotStyleToCursor(); AfterAnyChange(); }
         };
-        tip.SetToolTip(lbl, "小圆点光标相对屏幕尺寸的基准比例");
+        tip.SetToolTip(lblDs, "小圆点光标相对屏幕尺寸的基准比例");
+        tip.SetToolTip(ds, "小圆点光标相对屏幕尺寸的基准比例");
+
+        lastDotSwatchVisible = !app.IsPawCursorStyle();
         c3.Rows.Add(delegate(int x, int y, int w)
         {
-            int vw = Math.Min(140, Math.Max(120, w / 2));
-            lbl.SetBounds(x, y, Math.Max(60, w - vw - 8), 26);
-            vds.SetBounds(x + w - vw, y, vw, 26);
-            ds.SetBounds(x, y + 30, w, 26);
-            return 56;
+            if (app.IsPawCursorStyle())
+            {
+                lblDotNote.Visible = true;
+                lblDotNote.SetBounds(x, y, w, S(26));
+                lblSwTitle.Visible = false; lblSwTitle.SetBounds(0, 0, 0, 0);
+                for (int i = 0; i < sw.Length; i++) { sw[i].Visible = false; sw[i].SetBounds(0, 0, 0, 0); }
+                bCustom.Visible = false; bCustom.SetBounds(0, 0, 0, 0);
+                lblDs.Visible = false; lblDs.SetBounds(0, 0, 0, 0);
+                vds.Visible = false; vds.SetBounds(0, 0, 0, 0);
+                ds.Visible = false; ds.SetBounds(0, 0, 0, 0);
+                return S(26);
+            }
+
+            lblDotNote.Visible = false; lblDotNote.SetBounds(0, 0, 0, 0);
+            lblSwTitle.Visible = true;
+            for (int i = 0; i < sw.Length; i++) sw[i].Visible = true;
+            bCustom.Visible = true;
+            lblDs.Visible = true; vds.Visible = true; ds.Visible = true;
+
+            int swBottom;
+            int d = S(28), gap = S(12), customW = S(88);
+            int totalNeed = 6 * (d + gap) - gap + S(12) + customW;
+            if (w >= totalNeed + S(90))
+            {
+                int rowStart = x + w - totalNeed;
+                lblSwTitle.SetBounds(x, y, Math.Max(S(50), rowStart - x - S(10)), S(32));
+                for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(rowStart + i * (d + gap), y + S(2), d, d);
+                bCustom.SetBounds(rowStart + 6 * (d + gap) - gap + S(12), y, customW, S(32));
+                swBottom = y + S(34);
+            }
+            else if (w >= 6 * (d + gap) + customW + S(8))
+            {
+                lblSwTitle.SetBounds(x, y, w, S(24));
+                for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(x + i * (d + gap), y + S(28), d, d);
+                bCustom.SetBounds(x + 6 * (d + gap), y + S(26), customW, S(32));
+                swBottom = y + S(64);
+            }
+            else
+            {
+                lblSwTitle.SetBounds(x, y, w, S(24));
+                for (int i = 0; i < sw.Length; i++) sw[i].SetBounds(x + i * (d + gap), y + S(28), d, d);
+                bCustom.SetBounds(x, y + S(62), customW, S(32));
+                swBottom = y + S(100);
+            }
+
+            int sy = swBottom + S(10);
+            int vw = Math.Min(S(140), Math.Max(S(120), w / 2));
+            lblDs.SetBounds(x, sy, Math.Max(S(60), w - vw - S(8)), S(26));
+            vds.SetBounds(x + w - vw, sy, vw, S(26));
+            ds.SetBounds(x, sy + S(30), w, S(26));
+            return (sy - y) + S(56);
         });
+
+        CardModel c4 = NewCard("桌面显示", 0);
+        AddTogglePairTo(c4, "catVisible", "桌面显示小猫", "临时隐藏桌面上的小猫，托盘可恢复", "autoStart", "开机自启", "登录 Windows 后自动启动小猫");
+
+        AddFull(pm, c1);
+        AddPair(pm, c3, c2);
+        AddFull(pm, c4);
     }
 
     private void BuildActionPage(PageModel pm)
@@ -3354,6 +3449,20 @@ internal class SettingsForm : Form
             }
         }
         if (checks.ContainsKey("dotEnabled")) checks["dotEnabled"].Checked = app.IsDotCursorOn();
+        bool oldSync = syncing;
+        syncing = true;
+        try
+        {
+            if (segDotStyle != null) segDotStyle.SelectedIndex = app.IsPawCursorStyle() ? 0 : 1;
+        }
+        finally { syncing = oldSync; }
+        bool dotSwVisible = !app.IsPawCursorStyle();
+        if (dotSwVisible != lastDotSwatchVisible)
+        {
+            lastDotSwatchVisible = dotSwVisible;
+            PerformFullRelayout();
+        }
+        SyncPresetHighlights();
         if (checks.ContainsKey("catVisible")) checks["catVisible"].Checked = app.catVisible;
         if (checks.ContainsKey("soundEnabled")) checks["soundEnabled"].Checked = app.soundEnabled;
         if (checks.ContainsKey("trigLeftClick")) checks["trigLeftClick"].Checked = app.trigLeftClick;

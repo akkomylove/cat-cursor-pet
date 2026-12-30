@@ -159,6 +159,7 @@ internal class PetAppContext : ApplicationContext
 
     internal string dotColorHex = "#FFFFFF";
     internal double dotSizeRatio = 0.16;
+    internal string dotStyle = "paw"; // "paw" = 纯黑猫爪, "dot" = 经典小圆点
     internal SettingsForm settingsFormRef = null;
 
     // Yarn-ball play mode (circle gesture trigger; click on cat body exits)
@@ -242,6 +243,7 @@ internal class PetAppContext : ApplicationContext
     private string pendingDemoClip = null;
 
     internal bool IsDotCursorOn() { return dotEnabled; }
+    internal bool IsPawCursorStyle() { return dotStyle == "paw"; }
     internal bool IsAutoStartPublic() { return IsAutoStart(); }
     internal double GetCatScreenGroundX() { double sc = petCanvasPx / CanvasSize; return posX - Math.Sin(heading) * (42 * sc); }
     internal double GetCatScreenGroundY() { double sc = petCanvasPx / CanvasSize; return posY + (86 - Math.Cos(heading) * 26) * sc; }
@@ -481,6 +483,7 @@ internal class PetAppContext : ApplicationContext
                             case "dotColor": if (v.Length >= 4) dotColorHex = v; break;
                             case "dotSize": if (isD) dotSizeRatio = Clamp(dv, 0.08, 0.30); break;
                             case "dot": dotEnabled = v != "0"; break;
+                            case "dotStyle": dotStyle = (v == "dot" ? "dot" : "paw"); break;
                             case "dragEnabled": if (isB) dragEnabled = bv; break;
                             case "dragHintCursor": if (isB) dragHintCursor = bv; break;
                             case "dragSwing": if (isD) dragSwingScale = Clamp(dv, 0.3, 2.0); break;
@@ -569,6 +572,7 @@ internal class PetAppContext : ApplicationContext
             sb.Append("yarnTempo=").Append(InvD(yarnTempoScale)).Append('\n');
             sb.Append("dotColor=").Append(dotColorHex).Append('\n');
             sb.Append("dotSize=").Append(InvD(dotSizeRatio)).Append('\n');
+            sb.Append("dotStyle=").Append(dotStyle).Append('\n');
             sb.Append("dragEnabled=").Append(dragEnabled).Append('\n');
             sb.Append("dragHintCursor=").Append(dragHintCursor).Append('\n');
             sb.Append("dragSwing=").Append(InvD(dragSwingScale)).Append('\n');
@@ -586,7 +590,17 @@ internal class PetAppContext : ApplicationContext
     {
         Color c = Color.White;
         try { c = ColorTranslator.FromHtml(dotColorHex); } catch { }
-        cursors.SetStyle(c, dotSizeRatio);
+        cursors.SetStyle(c, dotSizeRatio, dotStyle == "paw");
+        RefreshMenuChecks();
+    }
+
+    internal void SetDotStyle(string style)
+    {
+        dotStyle = (style == "dot") ? "dot" : "paw";
+        ApplyDotStyleToCursor();
+        if (dotEnabled && catVisible) cursors.ApplyDot();
+        SaveSettings();
+        RefreshMenuChecks();
     }
 
     internal void ResetAllToDefaults()
@@ -609,7 +623,7 @@ internal class PetAppContext : ApplicationContext
         clickPawEnabled = true; leftClickMode = 1; circleEnabled = true; yarnTempoScale = 1.0;
         soundEnabled = true; trigLeftClick = true; trigRightClick = true; trigMiddleClick = true;
         trigScroll = true; trigVolume = true; trigGentleShake = true; trigHardShake = true;
-        dotColorHex = "#FFFFFF"; dotSizeRatio = 0.16;
+        dotColorHex = "#FFFFFF"; dotSizeRatio = 0.16; dotStyle = "paw";
         dragEnabled = true; dragHintCursor = true; dragSwingScale = 1.0; dragReleaseMode = 0;
         dragHoldSec = 2.0; dragStayRadius = 300;
         SetDotCursorEnabled(true);
@@ -703,7 +717,7 @@ internal class PetAppContext : ApplicationContext
         itemVisible = new ToolStripMenuItem("显示小猫 (Ctrl+Alt+C)");
         itemVisible.Click += delegate { ToggleCat(); };
         menu.Items.Add(itemVisible);
-        itemDot = new ToolStripMenuItem("白色小圆点系统光标");
+        itemDot = new ToolStripMenuItem(dotStyle == "paw" ? "纯黑猫爪系统光标" : "白色小圆点系统光标");
         itemDot.Click += delegate { ToggleDotCursor(); };
         menu.Items.Add(itemDot);
         itemAway = new ToolStripMenuItem("打字时躲到一边玩");
@@ -743,6 +757,7 @@ internal class PetAppContext : ApplicationContext
         for (int i = 0; i < coatItems.Length; i++) coatItems[i].Checked = coat == keys[i];
         itemVisible.Checked = catVisible;
         itemDot.Checked = dotEnabled;
+        itemDot.Text = (dotStyle == "paw") ? "纯黑猫爪系统光标" : "白色小圆点系统光标";
         if (itemAway != null) itemAway.Checked = awayEnabled;
         if (itemCircle != null) itemCircle.Checked = circleEnabled;
         if (itemYarnNow != null) itemYarnNow.Checked = yarnMode;
